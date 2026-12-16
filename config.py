@@ -5,6 +5,7 @@ Each section is a pydantic-settings model that reads its own environment
 variables when instantiated. Loading .env is handled by mcp-service-kit.
 """
 
+import os
 from typing import Optional
 
 from mcp_service_kit import BaseServerConfig
@@ -41,6 +42,19 @@ class WebSearchConfig(BaseSettings):
     )
 
 
+def _default_server_config() -> BaseServerConfig:
+    """
+    Server config with eager discovery as the shipped default.
+
+    Service Kit v0.4.0 defaults discovery to dynamic; issue #26 ships the dynamic default in the
+    phase-02 release that also adds structured output, so `:main` keeps today's eager catalog until
+    then. An explicit MCP_TOOL_DISCOVERY environment variable still wins.
+    """
+    if os.environ.get("MCP_TOOL_DISCOVERY") is None:
+        return BaseServerConfig(tool_discovery="eager")
+    return BaseServerConfig()
+
+
 class AppConfig(BaseModel):
     """
     Application configuration
@@ -48,5 +62,5 @@ class AppConfig(BaseModel):
     The server section goes to the server; the rest goes to the service.
     """
 
-    server: BaseServerConfig = Field(default_factory=BaseServerConfig)
+    server: BaseServerConfig = Field(default_factory=_default_server_config)
     web_search: WebSearchConfig = Field(default_factory=WebSearchConfig)

@@ -9,6 +9,9 @@ that changes behavior, configuration or tool output.
 
 ### Changed
 
+- Upgraded the Service Kit dependency to v0.4.0, which validates typed tool output and defaults to
+  dynamic tool discovery. This release pins discovery to **eager**, so the published tool catalog is
+  unchanged; dynamic discovery arrives in the next release alongside structured tool output. (#26)
 - **Breaking for Docker deployments:** the Docker image now holds the app, installed at build time
   from `uv.lock`, so an image tag pins the code it runs and startup downloads nothing. The
   image's entrypoint is `mcp-mixsearch` (it was `uvx`), and it serves HTTP by default
