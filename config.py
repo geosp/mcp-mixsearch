@@ -44,15 +44,14 @@ class WebSearchConfig(BaseSettings):
 
 def _default_server_config() -> BaseServerConfig:
     """
-    Server config with eager discovery as the shipped default.
+    Server config with dynamic discovery as the shipped default (issue #26).
 
-    Service Kit v0.4.0 defaults discovery to dynamic; issue #26 ships the dynamic default in the
-    phase-02 release that also adds structured output, so `:main` keeps today's eager catalog until
-    then. An explicit MCP_TOOL_DISCOVERY environment variable still wins (unset or empty falls back to
-    eager).
+    Service Kit v0.4.0 defaults discovery to dynamic; issue #26 pins this explicitly so an unset or
+    empty MCP_TOOL_DISCOVERY falls back to dynamic instead of crashing on a blank value, while an
+    explicit MCP_TOOL_DISCOVERY (e.g. eager) still wins.
     """
     if not os.environ.get("MCP_TOOL_DISCOVERY"):
-        return BaseServerConfig(tool_discovery="eager")
+        return BaseServerConfig(tool_discovery="dynamic")
     return BaseServerConfig()
 
 

@@ -23,6 +23,7 @@ class SearchResult:
     content_preview: str = ""
     word_count: int = 0
     timestamp: str = field(default_factory=utc_now_iso)
+    published_date: Optional[str] = None
     fetch_status: str = "success"
     error: Optional[str] = None
     engines: List[str] = field(default_factory=list)

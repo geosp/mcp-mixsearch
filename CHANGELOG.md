@@ -7,11 +7,24 @@ that changes behavior, configuration or tool output.
 
 ## [Unreleased]
 
+### Added
+
+- All three web-search tools (`full_web_search`, `get_web_search_summaries`,
+  `get_single_web_page_content`) now advertise a documented `outputSchema` and return native,
+  schema-valid `structuredContent` — title, url, description, contributing `engines`,
+  `published_date` (engine-provided, else null), `retrieved_at`, and for full search the
+  `full_content`/`content_preview`/`word_count`/`fetch_status`/`error` per result. The existing
+  human-readable Markdown is returned unchanged alongside it. A tool-level failure returns
+  `isError` with a structured `{code, message}` error (`url_not_allowed`, `search_failed`,
+  `internal_error`). This lets programmatic clients (e.g. `mx-knowledge`) ingest results without
+  parsing Markdown. (#26)
+
 ### Changed
 
 - Upgraded the Service Kit dependency to v0.4.0, which validates typed tool output and defaults to
-  dynamic tool discovery. This release pins discovery to **eager**, so the published tool catalog is
-  unchanged; dynamic discovery arrives in the next release alongside structured tool output. (#26)
+  dynamic tool discovery. The server now advertises tools through `search_tools`/`call_tool`
+  (dynamic discovery). Clients that read the full catalog must query `search_tools` first, or set
+  `MCP_TOOL_DISCOVERY=eager` to restore the direct catalog. (#26)
 - **Breaking for Docker deployments:** the Docker image now holds the app, installed at build time
   from `uv.lock`, so an image tag pins the code it runs and startup downloads nothing. The
   image's entrypoint is `mcp-mixsearch` (it was `uvx`), and it serves HTTP by default

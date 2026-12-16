@@ -72,6 +72,7 @@ class BraveApiEngine:
                 url=item.get("url", ""),
                 description=strip_tags(item.get("description", "")),
                 timestamp=item.get("age") or utc_now_iso(),
+                published_date=item.get("age"),
             )
             for item in items[: filters.limit]
         ]
@@ -86,6 +87,7 @@ def convert_ddgs_result(item: Dict[str, Any], method: str) -> SearchResult:
             url=item.get("url", ""),
             description=item.get("body", ""),
             timestamp=item.get("date") or utc_now_iso(),
+            published_date=item.get("date"),
         )
     if method == "images":
         description = " | ".join(part for part in (item.get("source"), item.get("image")) if part)

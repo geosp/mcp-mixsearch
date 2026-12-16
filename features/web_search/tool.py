@@ -1,17 +1,29 @@
 """
 Web Search Tool Implementation
 
-Provides web search tools through the MCP protocol.
+Provides web search tools through the MCP protocol. Each tool advertises an ``outputSchema`` and
+returns a ``ToolResult`` carrying both the human-readable Markdown (unchanged from earlier releases)
+and a schema-valid ``structuredContent`` object built from the same service result.
 """
 
 import logging
 from typing import Any, Callable, Dict, Optional, TypeVar, cast
 
 from fastmcp import FastMCP
-from fastmcp.exceptions import ToolError
+from fastmcp.tools import ToolResult
+from mcp.types import TextContent
 from mcp_service_kit.utils import inject_docstring, load_instruction
 
 from .filters import SearchFilters
+from .schemas import (
+    PageContent,
+    SearchResponse,
+    SummaryResponse,
+    build_page_content,
+    build_search_response,
+    build_summary_response,
+    error_envelope,
+)
 from .service import WebSearchService
 from .url_safety import UnsafeURLError
 
@@ -40,7 +52,7 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
         web_search_service: WebSearchService instance
     """
 
-    @mcp.tool()
+    @mcp.tool(output_schema=SearchResponse.model_json_schema())
     @docstring_from("instructions.md")
     async def full_web_search(
         query: str,
@@ -52,42 +64,47 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
         source: Optional[str] = None,
         language: Optional[str] = None,
         country: Optional[str] = None,
-    ) -> str:
+    ) -> ToolResult:
         """Comprehensive web search with full content extraction"""
         filters = SearchFilters.from_tool_args(
             limit, top_n, recency_days, source, language, country
         )
         logger.info(f"MCP tool full_web_search: query='{query}', {filters}")
 
-        result = await web_search_service.search_and_extract(
-            query=query,
-            filters=filters,
-            include_content=include_content,
-            max_content_length=max_content_length,
-        )
+        try:
+            result = await web_search_service.search_and_extract(
+                query=query,
+                filters=filters,
+                include_content=include_content,
+                max_content_length=max_content_length,
+            )
 
-        # Format for MCP response
-        response_text = (
-            f"Search completed for '{result['query']}' with {result['total_results']} results:\n\n"
-        )
+            response_text = f"Search completed for '{result['query']}' with {result['total_results']} results:\n\n"
 
-        for i, search_result in enumerate(result["results"], 1):
-            response_text += f"**{i}. {search_result['title']}**\n"
-            response_text += f"URL: {search_result['url']}\n"
-            response_text += f"Description: {search_result['description']}\n"
-            response_text += engines_line(search_result)
+            for i, search_result in enumerate(result["results"], 1):
+                response_text += f"**{i}. {search_result['title']}**\n"
+                response_text += f"URL: {search_result['url']}\n"
+                response_text += f"Description: {search_result['description']}\n"
+                response_text += engines_line(search_result)
 
-            if search_result.get("full_content"):
-                response_text += f"\n**Full Content:**\n{search_result['full_content']}\n"
-            elif search_result.get("fetch_status") == "error":
-                response_text += f"\n**Content Extraction Failed:** {search_result.get('error') or 'Unknown error'}\n"
+                if search_result.get("full_content"):
+                    response_text += f"\n**Full Content:**\n{search_result['full_content']}\n"
+                elif search_result.get("fetch_status") == "error":
+                    response_text += f"\n**Content Extraction Failed:** {search_result.get('error') or 'Unknown error'}\n"
 
-            response_text += "\n---\n\n"
+                response_text += "\n---\n\n"
 
-        logger.info(f"MCP tool full_web_search completed: {result['total_results']} results")
-        return response_text
+            logger.info(f"MCP tool full_web_search completed: {result['total_results']} results")
+            model = build_search_response(result)
+            return ToolResult(
+                content=[TextContent(type="text", text=response_text)],
+                structured_content=model.model_dump(mode="json"),
+            )
+        except Exception as e:  # a tool-level failure must be a machine-readable error result (R5)
+            logger.exception(f"MCP tool full_web_search failed for query='{query}'")
+            return error_envelope("search_failed", str(e))
 
-    @mcp.tool()
+    @mcp.tool(output_schema=SummaryResponse.model_json_schema())
     @docstring_from("instructions_summaries.md")
     async def get_web_search_summaries(
         query: str,
@@ -97,37 +114,42 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
         source: Optional[str] = None,
         language: Optional[str] = None,
         country: Optional[str] = None,
-    ) -> str:
+    ) -> ToolResult:
         """Lightweight web search returning only summaries"""
         filters = SearchFilters.from_tool_args(
             limit, top_n, recency_days, source, language, country
         )
         logger.info(f"MCP tool get_web_search_summaries: query='{query}', {filters}")
 
-        result = await web_search_service.search_summaries(query=query, filters=filters)
+        try:
+            result = await web_search_service.search_summaries(query=query, filters=filters)
 
-        # Format for MCP response
-        response_text = (
-            f"Search summaries for '{result['query']}' with {result['total_results']} results:\n\n"
-        )
+            response_text = f"Search summaries for '{result['query']}' with {result['total_results']} results:\n\n"
 
-        for i, summary in enumerate(result["results"], 1):
-            response_text += f"**{i}. {summary['title']}**\n"
-            response_text += f"URL: {summary['url']}\n"
-            response_text += f"Description: {summary['description']}\n"
-            response_text += engines_line(summary)
-            response_text += "\n---\n\n"
+            for i, summary in enumerate(result["results"], 1):
+                response_text += f"**{i}. {summary['title']}**\n"
+                response_text += f"URL: {summary['url']}\n"
+                response_text += f"Description: {summary['description']}\n"
+                response_text += engines_line(summary)
+                response_text += "\n---\n\n"
 
-        logger.info(
-            f"MCP tool get_web_search_summaries completed: {result['total_results']} results"
-        )
-        return response_text
+            logger.info(
+                f"MCP tool get_web_search_summaries completed: {result['total_results']} results"
+            )
+            model = build_summary_response(result)
+            return ToolResult(
+                content=[TextContent(type="text", text=response_text)],
+                structured_content=model.model_dump(mode="json"),
+            )
+        except Exception as e:
+            logger.exception(f"MCP tool get_web_search_summaries failed for query='{query}'")
+            return error_envelope("search_failed", str(e))
 
-    @mcp.tool()
+    @mcp.tool(output_schema=PageContent.model_json_schema())
     @docstring_from("instructions_single_page.md")
     async def get_single_web_page_content(
         url: str, max_content_length: Optional[int] = None
-    ) -> str:
+    ) -> ToolResult:
         """Extract content from a single webpage"""
         logger.info(f"MCP tool get_single_web_page_content: url='{url}'")
 
@@ -137,7 +159,10 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
             )
         except UnsafeURLError as e:
             logger.warning(f"Blocked get_single_web_page_content for {url}: {e}")
-            raise ToolError(f"URL not allowed: {e}") from e
+            return error_envelope("url_not_allowed", f"URL not allowed: {e}")
+        except Exception as e:
+            logger.warning(f"get_single_web_page_content failed for {url}: {e}")
+            return error_envelope("internal_error", str(e))
 
         word_count = len(content.split())
 
@@ -145,4 +170,8 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
         response_text += f"**Word count:** {word_count}\n"
 
         logger.info(f"MCP tool get_single_web_page_content completed: {word_count} words")
-        return response_text
+        model = build_page_content(url, content)
+        return ToolResult(
+            content=[TextContent(type="text", text=response_text)],
+            structured_content=model.model_dump(mode="json"),
+        )

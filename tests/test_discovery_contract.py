@@ -76,22 +76,27 @@ async def test_dynamic_mode_hides_catalog_behind_search_and_call():
     }
 
 
-def test_default_shipped_discovery_is_eager_for_this_release(
+def test_default_shipped_discovery_is_dynamic(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    # Issue #26 keeps eager as the shipped default until phase 02 ships the structured benefit.
+    # Issue #26 phase 02: with structured output shipped, the default flips to dynamic.
     monkeypatch.delenv("MCP_TOOL_DISCOVERY", raising=False)
-    assert AppConfig().server.tool_discovery == "eager"
+    assert AppConfig().server.tool_discovery == "dynamic"
 
 
-async def test_default_shipped_server_advertises_eager_catalog(monkeypatch: pytest.MonkeyPatch):
-    # The promised scope: a default-initialized server lists all three tools directly.
+async def test_default_shipped_server_uses_dynamic_catalog(monkeypatch: pytest.MonkeyPatch):
+    # The promised scope: a default-initialized server hides the catalog behind search_tools/call_tool.
     monkeypatch.delenv("MCP_TOOL_DISCOVERY", raising=False)
     config = AppConfig()
     mcp = server.MixSearchServer(config.server, server.MixSearchService(config)).create_mcp_app()
     async with Client(mcp) as client:
         names = {t.name for t in await client.list_tools()}
-    assert {"full_web_search", "get_web_search_summaries", "get_single_web_page_content"} <= names
+    assert "search_tools" in names and "call_tool" in names
+    assert not names & {
+        "full_web_search",
+        "get_web_search_summaries",
+        "get_single_web_page_content",
+    }
 
 
 @pytest.mark.parametrize("value", ["dynamic", "eager"])
@@ -101,10 +106,10 @@ def test_discovery_env_optout_wins(monkeypatch: pytest.MonkeyPatch, value: str):
     assert AppConfig().server.tool_discovery == value
 
 
-def test_empty_discovery_env_falls_back_to_eager(monkeypatch: pytest.MonkeyPatch):
+def test_empty_discovery_env_falls_back_to_dynamic(monkeypatch: pytest.MonkeyPatch):
     # A blank MCP_TOOL_DISCOVERY (a cleared compose/.env line) must not crash the server.
     monkeypatch.setenv("MCP_TOOL_DISCOVERY", "")
-    assert AppConfig().server.tool_discovery == "eager"
+    assert AppConfig().server.tool_discovery == "dynamic"
 
 
 async def test_search_finds_tool_by_exact_name_with_schema_and_description():
@@ -132,7 +137,18 @@ async def test_proxied_call_equals_direct_call():
         )
     assert not proxied.is_error and not direct.is_error
     assert [b.text for b in proxied.content] == [b.text for b in direct.content]
-    assert proxied.structured_content == direct.structured_content
+
+    def without_clock(value: object) -> object:
+        if isinstance(value, dict):
+            return {k: without_clock(v) for k, v in value.items() if k != "retrieved_at"}
+        if isinstance(value, list):
+            return [without_clock(v) for v in value]
+        return value
+
+    # Same shape and values across modes; only the build-time retrieved_at may differ.
+    assert without_clock(proxied.structured_content) == without_clock(direct.structured_content)
+    # Not re-wrapped: the object payload is the model itself, not {"result": {...}}.
+    assert "result" not in proxied.structured_content
 
 
 def test_health_reports_version_over_kit_http_app():
