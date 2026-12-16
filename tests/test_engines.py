@@ -61,7 +61,10 @@ async def test_brave_api_web_search(guard):
         "https://github.com/modelcontextprotocol",
     ]
     assert results[0].description == "The Model Context Protocol & its spec"
-    assert results[1].timestamp == "2 days ago"
+    assert results[0].published_date is None  # no age in the raw item -> null, not invented
+    assert (
+        results[1].published_date == "2 days ago"
+    )  # engine date verbatim, not folded into timestamp
 
 
 async def test_brave_api_news_uses_news_endpoint(guard):
@@ -136,7 +139,14 @@ def test_convert_ddgs_result(method, item, url, description):
 
 
 def test_convert_ddgs_news_keeps_date():
-    assert convert_ddgs_result({"date": "2026-10-01"}, "news").timestamp == "2026-10-01"
+    result = convert_ddgs_result({"date": "2026-10-01"}, "news")
+    assert result.published_date == "2026-10-01"
+    assert result.timestamp != "2026-10-01"  # timestamp is a retrieval stamp, not the engine date
+
+
+def test_convert_ddgs_news_without_date_has_no_published_date():
+    # A DDGS news item that gave no date must yield null, never a fabricated/stamped date.
+    assert convert_ddgs_result({"title": "T"}, "news").published_date is None
 
 
 class FakeDDGS:

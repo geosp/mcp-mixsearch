@@ -131,6 +131,7 @@ class WebSearchService:
                     "url": r.url,
                     "description": r.description,
                     "timestamp": r.timestamp,
+                    "published_date": r.published_date,
                     "engines": r.engines,
                 }
                 for r in results

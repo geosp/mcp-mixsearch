@@ -7,8 +7,27 @@ that changes behavior, configuration or tool output.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-16
+
+### Added
+
+- All three web-search tools (`full_web_search`, `get_web_search_summaries`,
+  `get_single_web_page_content`) now advertise a documented `outputSchema` and return native,
+  schema-valid `structuredContent` — title, url, description, contributing `engines`,
+  `published_date` (engine-provided, else null), `retrieved_at`, and for full search the
+  `full_content`/`content_preview`/`word_count`/`fetch_status`/`error` per result. The existing
+  human-readable Markdown is returned unchanged alongside it. A tool-level failure returns
+  `isError` with a structured `{code, message}` error (`url_not_allowed`, `search_failed`,
+  `internal_error`). This lets programmatic clients (e.g. `mx-knowledge`) ingest results without
+  parsing Markdown. (#26)
+
 ### Changed
 
+- **Breaking for catalog-reading clients:** upgraded the Service Kit to v0.4.0, which validates typed
+  tool output and defaults to dynamic tool discovery. `tools/list` now returns only `search_tools` and
+  `call_tool`, so clients that enumerate the catalog to find tools must call `search_tools` first; set
+  `MCP_TOOL_DISCOVERY=eager` to restore the direct catalog. (Invoking a tool by its exact name still
+  works in dynamic mode.) (#26)
 - **Breaking for Docker deployments:** the Docker image now holds the app, installed at build time
   from `uv.lock`, so an image tag pins the code it runs and startup downloads nothing. The
   image's entrypoint is `mcp-mixsearch` (it was `uvx`), and it serves HTTP by default
@@ -66,5 +85,6 @@ The version in `pyproject.toml` before the first tagged release. It was never ta
   JavaScript.
 - Only public http(s) URLs are fetched.
 
-[Unreleased]: https://github.com/geosp/mcp-mixsearch/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/geosp/mcp-mixsearch/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/geosp/mcp-mixsearch/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/geosp/mcp-mixsearch/releases/tag/v1.1.0

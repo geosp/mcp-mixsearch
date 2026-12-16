@@ -1,0 +1,74 @@
+## Impl review · phase 02 · failure · round 1
+
+Lens: failures and ops — what happens when something goes wrong, and whether it works for real. Diff reviewed: `git diff c55d475..4f637d1`. Tests were run (`uv run pytest tests/test_structured_output.py tests/test_discovery_contract.py tests/test_tools.py` → 24 passed; `mypy`/`ruff` on changed source → clean). Several failure paths were reproduced with throwaway probes against the installed kit v0.4.0 / FastMCP 4.1.4 (read-only; no repo file changed).
+
+---
+
+### Blockers
+
+**BLOCK-1 · `published_date` is silently dropped by fusion; the headline R4/D3 deliverable does not work on the real pipeline (full + summary).**
+- Location: `features/web_search/fusion.py:101-107` (`_merge` rebuilds `SearchResult` with only `title,url,description,timestamp,engines`), reached by `features/web_search/service.py:108` (`search_and_extract`) and `:124` (`search_summaries`); field set at `engines.py:75,90`, forwarded at `service.py:115` (`to_dict`) and `service.py:134`.
+- Requirement/Decision: R4 (scenario "a result whose engine gave a date → `published_date` is that engine value verbatim"); D3; task 1.1.
+- Concrete failure scenario: an engine returns a result with `age`/`date`, so the engine correctly sets `SearchResult.published_date`. `_multi_engine_search` always calls `fuse_results`, and `_merge` returns a fresh dataclass that does **not** copy `published_date`, so it resets to the `models.py:26` default `None`. `to_dict()`/the summary projection then read `None`, and the boundary model emits `published_date: null`. This happens for **every** result, including single-engine searches, so on `full_web_search` and `get_web_search_summaries` the field is present-but-always-null in production — exactly the silent-wrong-value the plan's risk register says must not happen.
+- Evidence (reproduced): real `WebSearchService` with one engine that sets `published_date="3 days ago"` → `search_and_extract` to_dict `published_date=None`; `search_summaries` `published_date=None`; tool `structured_content.results[0].published_date=None`. notes.md#D3 assumes "the full_web_search path carries the field because it returns `r.to_dict()` (all fields)", but `r` is the **fused** object, which no longer has it.
+- Exposing test: **none.** `tests/test_structured_output.py:47,82` assert `published_date` only on fake services that feed dicts straight to the tool, bypassing the service and fusion. The one real-service test `tests/test_structured_output.py:218` uses `_OneEngine` which returns **no** date and asserts `published_date is None` — which passes *because of* the drop, so it cannot detect it. `tests/test_engines.py:139` only asserts `.timestamp`, never the new `.published_date`. So task 1.1's own verify clause ("a fixture engine result with `age`/`date` yields `published_date` in both the full and summary projections") is not covered end-to-end and is currently false.
+
+---
+
+### Major
+
+**MAJ-1 · Real `WebSearchService` output is never validated against the advertised schema on the real kit server; only fakes are.**
+- Location: tests — `tests/test_structured_output.py` uses `_app = FastMCP("test")` (line 11-14) which never installs the kit's `OutputValidationMiddleware`; `tests/test_discovery_contract.py:16-64` uses the kit server (`create_mcp_app`, so the middleware runs) but with `FakeService`, not the real service.
+- Requirement/Decision: task 3.1 ("validate real `WebSearchService` output … via the kit-server harness … in eager and dynamic modes"); R2; R6.
+- Concrete failure scenario: a result shape produced by the real service that the kit's `jsonschema` check would reject never runs through that check automatically. The kit middleware (`mcp_service_kit/validation.py:117`) is the only server-side validator (FastMCP's `convert_result` passes a `ToolResult` through untouched — `.venv/.../fastmcp/tools/base.py:374-375`); it is exercised only against canned `FakeService` dicts (one shape), not against the builder's real output, so the "real kit server, both modes, real output" leg of the contract is asserted only by the manual demo, not by a test.
+- Exposing test: **none combining both halves.** `test_real_service_output_validates` exercises the real service but in bare FastMCP (pydantic `model_validate`, not the kit's jsonschema path); `test_proxied_call_equals_direct_call` exercises the kit server in both modes but only with `FakeService`. The manual check (`docs/demos/.../README.md`) drives the real service through the ASGI kit server in both modes once — manual evidence, not a test.
+
+**MAJ-2 · A single malformed/None result row fails the whole tool (discards good rows and the already-built Markdown); untested.**
+- Location: `features/web_search/schemas.py` `build_search_response`/`build_summary_response` (direct `result["title"]`, `result["url"]`, `result["description"]` and `SearchResultItem(... title/str ...)`); caught by `features/web_search/tool.py:103` / `:144` `except Exception → error_envelope("search_failed", str(e))`.
+- Requirement/Decision: R5 (tool failure vs partial success), R2 (per-result failure stays a success), R4.
+- Concrete failure scenario: one engine returns a result with a null/absent required field (e.g. DDGS `item.get("title","")` yields `None` when the raw dict carries `"title": null`) or a wrong-typed `age`/`date`. `build_*` raises (KeyError or pydantic "Input should be a valid string"), and the broad `except` turns the *entire* call into `isError` with `code="search_failed"` — even though the search and Markdown build succeeded and the other rows were fine. This is a regression relative to R2's partial-failure intent (today an extraction failure stays a success; a metadata-shape failure does not). It also mislabels a model-build failure as `search_failed`.
+- Evidence (reproduced): `published_date=12345` (int) through the tool → `is_error=True`, `code="search_failed"`; the already-computed Markdown is discarded. (Currently latent on the full path only because BLOCK-1 drops the date before the builder sees it; it becomes live the moment BLOCK-1 is fixed, and is already live for a `title: null` DDGS row.)
+- Exposing test: **none** — the partial-failure test `tests/test_structured_output.py:79` only covers an *extraction* failure (handled in the service, not the builder); no test feeds a malformed/None-metadata row through the builder.
+
+**MAJ-3 · A client calling a service tool by name directly in dynamic mode is untested.**
+- Location: `features/web_search/tool.py` tools; dynamic transform in `mcp_service_kit/discovery.py` / `fastmcp/server/transforms/search/base.py:341-349` (transform hides tools from `list_tools` but `get_tool` delegates to the real registry, so a directly-named call still resolves).
+- Requirement/Decision: R6 ("direct and proxied results match"); Terms "Direct / proxied call".
+- Concrete failure scenario: a dynamic-mode client that already knows a tool name issues `tools/call full_web_search` directly (not via `call_tool`). Probed: `is_error=False` and `structuredContent` is returned and is the model object, unwrapped — so behavior matches the eager direct call (R6 holds today), but it relies on FastMCP keeping a hidden-but-registered tool directly callable and on the kit middleware still validating a non-listed tool. This coupling is asserted nowhere: the direct-call leg of `tests/test_discovery_contract.py:132` runs in **eager** mode; no test calls a service tool by name in **dynamic** mode.
+- Exposing test: **none** (only direct-in-eager and proxied-in-dynamic are tested).
+
+---
+
+### Nits
+
+**NIT-1 · An invalid (non-empty) `MCP_TOOL_DISCOVERY` value crashes server startup and is untested.** `config.py:53-55` only guards falsy values; a non-empty bad value (`MCP_TOOL_DISCOVERY=bogus`) falls through to `BaseServerConfig()`, whose `tool_discovery` is `Literal["dynamic","eager"]` (`mcp_service_kit/config.py:116`), so `AppConfig()` raises `ValidationError` at config load (reproduced). Failing loudly on a typo is a defensible direction and the plan only promised *empty* handling, so not a defect — but empty vs invalid is an ops distinction with no test (only `test_empty_discovery_env_falls_back_to_dynamic` and `test_discovery_env_optout_wins` for valid values exist).
+
+**NIT-2 · The kit's `output_validation_failed` code (D4) is unreachable for these three tools and never exercised.** Each tool returns `model.model_dump(mode="json")` for the *same* model whose `model_json_schema()` is advertised, so the dump is schema-valid by construction; any wrong-typed value is rejected by pydantic *before* the dump (fails loudly as `search_failed`, see MAJ-2) and never reaches the kit validator. Structurally safe, hence Nit; just means that D4 code path is only reachable from the kit's own middleware, not from these tools, and is untested for them.
+
+**NIT-3 · `single-page` markdown/model build sits outside the try, so an uncaught post-extract bug bypasses the error envelope.** `tool.py:167-177` (markdown + `build_page_content`) are outside the `try` that ends at `:165`, unlike full/summary where building is inside the try. An exception there (e.g. `content` not a `str`) would raise out of the tool and reach the client as a generic `isError` without `structuredContent.error`, violating D4. Not realistically reachable because `extract_single_page` returns `str`; noted for the inconsistency.
+
+**NIT-4 · `error_envelope(... , details=…)` is never populated by any tool.** `schemas.py` builds `{"code","message"}` only; D4 permits optional `details`. No test asserts a `details` object is present-or-absent correctly because nothing ever sets one. Acceptable (details is optional), so Nit.
+
+**NIT-5 · `result.get("published_date") or None` collapses an empty-string engine value to null.** `schemas.py` builders turn `published_date=""` into `None`, so R4's "verbatim" is not strictly honored for an engine that returned an empty string. Empty-as-absent is defensible; Nit.
+
+**NIT-6 · The summary path still forwards a now-dead `timestamp` field.** `service.py:133` keeps `"timestamp"` in the summary dict while the boundary model ignores it and reads `published_date` (which BLOCK-1 zeroes). Harmless but a leftover of the pre-split shape; Nit.
+
+**NIT-7 · `test_proxied_call_equals_direct_call` strips `retrieved_at` recursively before comparing, so it does not itself assert `retrieved_at` is present/non-empty in the dump.** Presence of `retrieved_at` is asserted elsewhere (`test_real_service_output_validates:218`), so coverage exists; the parity test simply doesn't. Nit.
+
+---
+
+### Lens answers
+
+**(2) Silent wrong value.** BLOCK-1 is the concrete case: an engine-provided `published_date` is silently dropped to `null` by `fusion._merge` on both `full_web_search` and `get_web_search_summaries`. The enforcing test that should catch it (`test_real_service_output_validates`) is structurally incapable: it uses a no-date engine and asserts `None`. No other test distinguishes "engine gave no date" from "engine gave a date that fusion lost."
+
+**(3) Production shape.** structured output is validated against the advertised schema end-to-end on the **real kit server** only against **fakes** (`tests/test_discovery_contract.py` with `FakeService`, which does pass the kit `OutputValidationMiddleware` in eager and dynamic — `test_proxied_call_equals_direct_call`, `test_search_finds_tool_by_exact_name_with_schema_and_description`). Real `WebSearchService` output is validated only against the model with pydantic in the **bare FastMCP** harness (`tests/test_structured_output.py:218`), not the kit validator. So task 3.1's "real service output … via the kit-server harness … both modes" is satisfied only manually (`docs/demos/2026-12-16-typed-structured-output/README.md`), not automatically → MAJ-1. The manual check is otherwise sufficient and its observations match the code (it explicitly caught a per-result `fetch_status="error"` staying a success = R2/R5); test names match what they verify. Note the demo's sample-item listing checked for the *presence* of the `published_date` key but never asserted a non-null value, so the live check also misses BLOCK-1.
+
+**(4) Requirement scenarios — most-likely-to-slip failure mode and whether caught.**
+- R1 (advertise documented schema): slip = a field added to the model but missing from the advertised props. Caught: `test_full_search_advertises_schema_and_validates` checks `output_schema.properties` and `test_search_finds_tool_by_exact_name...` asserts eager/dynamic schema equality. OK.
+- R2 (schema-valid structuredContent for empty/non-empty/partial): slip = partial-failure path flipping the whole call to `isError`. Caught for *extraction* failure (`test_search_is_not_an_error_when_one_result_failed`), but **not** for a malformed-metadata row → MAJ-2.
+- R3 (Markdown unchanged byte-for-byte): slip = reformatting inside the refactor. Caught: `tests/test_tools.py` text assertions unchanged and pass. OK.
+- R4 (missing metadata explicit; engine date verbatim): slip = engine date lost before the builder. **Not caught; this is BLOCK-1.**
+- R5 (tool failure distinct from partial; codes): slip = wrong/missing code on an error. Caught for `url_not_allowed`, `search_failed`, `internal_error` (`test_single_page_unsafe_url_code`, `test_search_failure_returns_structured_envelope`, `test_single_page_internal_error_code`). Not caught: builder-error→`search_failed` mislabel and per-row→whole-call (MAJ-2).
+- R6 (contracts/results match across modes+transports; no re-wrap): slip = proxied re-wrap, or a direct-in-dynamic call diverging. No-re-wrap caught (`test_proxied_call_equals_direct_call`: `"result" not in structured_content`, shape-equal after clock-strip). Direct-in-dynamic untested → MAJ-3. Transport parity is exercised only via the in-process ASGI client, not a second transport (acceptable for this phase; phase 03 protocol test is slated).
+- R8 (dynamic default, eager opt-out): slip = empty/invalid env not falling back as promised. Caught for unset/empty/eager/dynamic (`test_default_shipped_discovery_is_dynamic`, `test_default_shipped_server_uses_dynamic_catalog`, `test_empty_discovery_env_falls_back_to_dynamic`, `test_discovery_env_optout_wins`); invalid value untested → NIT-1.
+
+**Verdict:** BLOCK-1 must be fixed before this phase is considered delivering R4/D3 — either `fusion._merge` must carry/merge `published_date` (the minimal, allowed engine-date read-path touch), or the boundary must source dates from the pre-fusion occurrences — plus an engine-level and a real-service-through-fusion test that asserts a supplied date survives to `structuredContent`. MAJ-1 and MAJ-2 are Major. All reproduced behaviorally; no other diff-introduced failure path found that is untested and non-trivially-safe.
