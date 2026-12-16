@@ -8,6 +8,31 @@ def r(url, title="t", description="", timestamp="ts"):
     return SearchResult(title=title, url=url, description=description, timestamp=timestamp)
 
 
+def rd(url, published_date=None, timestamp="ts"):
+    return SearchResult(
+        title="t", url=url, description="", timestamp=timestamp, published_date=published_date
+    )
+
+
+def test_fusion_keeps_an_available_published_date_when_the_top_result_lacks_it():
+    # E1 ranks the URL first but has no date; E2 ranks it second but carries the engine date.
+    # The merged result must surface the date that exists somewhere in the group (R4 verbatim).
+    fused = fuse_results(
+        [
+            ("E1", [rd("https://a.example/", published_date=None)]),
+            (
+                "E2",
+                [
+                    rd("https://other.example/"),
+                    rd("https://a.example/", published_date="2026-10-01"),
+                ],
+            ),
+        ]
+    )
+    merged = next(x for x in fused if x.url == "https://a.example/")
+    assert merged.published_date == "2026-10-01"
+
+
 @pytest.mark.parametrize(
     "url, key",
     [

@@ -16,11 +16,18 @@ floating kit ref.
 
 ## What changed for a programmatic client
 
-1. **Discovery default flipped to dynamic (breaking).** By default the server now advertises only
-   `search_tools` and `call_tool`; service tools are not in the direct catalog. To discover a tool, call
-   `search_tools` with the exact tool name, then invoke it via `call_tool` with `{"name", "arguments"}`.
-   To keep the previous direct catalog, set the server env `MCP_TOOL_DISCOVERY=eager`. Results are
-   byte-for-byte identical between modes and a proxied object is unwrapped.
+1. **Discovery default flipped to dynamic (breaking for catalog enumeration).** By default `tools/list`
+   now returns only `search_tools` and `call_tool`; the service tools are hidden from the advertised
+   catalog. What breaks is a client that *lists* tools to discover them - it must call `search_tools`
+   with the exact tool name, then invoke via `call_tool` with `{"name", "arguments"}`. A client that
+   already knows the exact tool name can still call it directly in dynamic mode (FastMCP keeps hidden
+   tools callable). To restore the full advertised catalog, set the server env `MCP_TOOL_DISCOVERY=eager`.
+   Results are byte-for-byte identical between modes and a proxied object is unwrapped.
+
+   Note on error shape: the codes in point 3 are produced by **tool execution**. Framework-level errors -
+   a missing/invalid argument, or an unknown tool name passed to `call_tool` - are returned by FastMCP
+   with `isError` but **without** `structuredContent`. A client following the branch recipe must guard for
+   a missing `error` object rather than assume `structured_content["error"]["code"]` is always present.
 
 2. **Typed structured output (new).** Every tool now returns `structuredContent` alongside the unchanged
    Markdown, and advertises an `outputSchema`. Success shape per tool and semantics are in
@@ -38,10 +45,13 @@ floating kit ref.
 
 ## Client migration recipe
 
-- If you called tools by name directly: add a `search_tools` + `call_tool` step, or run the server with
-  `MCP_TOOL_DISCOVERY=eager`.
+- If you *list* tools to find them: the advertised catalog no longer contains the service tools, so add a
+  `search_tools` step (by-name calls still work), or run the server with `MCP_TOOL_DISCOVERY=eager`.
 - If you parsed the Markdown for fields: switch to `structuredContent`; validate it against the tool's
-  advertised `outputSchema` (`jsonschema` works — see `tests/test_protocol_compliance.py` and
+  advertised `outputSchema` (`jsonschema` works - see `tests/test_protocol_compliance.py` and
   `tests/test_contract_doc_examples.py` for reference client code).
-- If you detected failures by string-matching the text: switch to `isError` + `error.code`.
+- If you detected failures by string-matching the text: switch to `isError` + `error.code`, but guard for a
+  missing `structured_content.error` (framework-level argument/dispatch errors set `isError` without it).
 - Treat `published_date` as possibly `null`; do not infer a publication date from `retrieved_at`.
+- An empty `results` list means no results found, including when every engine errored - it is still a
+  `success`, not a `search_failed`.

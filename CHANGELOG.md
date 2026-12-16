@@ -23,10 +23,11 @@ that changes behavior, configuration or tool output.
 
 ### Changed
 
-- Upgraded the Service Kit dependency to v0.4.0, which validates typed tool output and defaults to
-  dynamic tool discovery. The server now advertises tools through `search_tools`/`call_tool`
-  (dynamic discovery). Clients that read the full catalog must query `search_tools` first, or set
-  `MCP_TOOL_DISCOVERY=eager` to restore the direct catalog. (#26)
+- **Breaking for catalog-reading clients:** upgraded the Service Kit to v0.4.0, which validates typed
+  tool output and defaults to dynamic tool discovery. `tools/list` now returns only `search_tools` and
+  `call_tool`, so clients that enumerate the catalog to find tools must call `search_tools` first; set
+  `MCP_TOOL_DISCOVERY=eager` to restore the direct catalog. (Invoking a tool by its exact name still
+  works in dynamic mode.) (#26)
 - **Breaking for Docker deployments:** the Docker image now holds the app, installed at build time
   from `uv.lock`, so an image tag pins the code it runs and startup downloads nothing. The
   image's entrypoint is `mcp-mixsearch` (it was `uvx`), and it serves HTTP by default

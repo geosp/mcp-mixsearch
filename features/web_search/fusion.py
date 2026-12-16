@@ -98,12 +98,15 @@ def _merge(group: _Group, engine_names: Sequence[str]) -> SearchResult:
     title = next((o.result.title for o in ordered if o.result.title.strip()), "")
     description = max((o.result.description for o in ordered), key=len, default="")
     engine_indexes = sorted({o.engine_index for o in group.occurrences})
+    published_date = next(
+        (o.result.published_date for o in ordered if o.result.published_date), None
+    )
     return SearchResult(
         title=title,
         url=best.url,
         description=description,
         timestamp=best.timestamp,
-        published_date=best.published_date,
+        published_date=published_date,
         engines=[engine_names[i] for i in engine_indexes],
     )
 

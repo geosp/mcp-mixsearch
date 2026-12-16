@@ -144,6 +144,11 @@ def test_convert_ddgs_news_keeps_date():
     assert result.timestamp != "2026-10-01"  # timestamp is a retrieval stamp, not the engine date
 
 
+def test_convert_ddgs_news_without_date_has_no_published_date():
+    # A DDGS news item that gave no date must yield null, never a fabricated/stamped date.
+    assert convert_ddgs_result({"title": "T"}, "news").published_date is None
+
+
 class FakeDDGS:
     calls = []
 

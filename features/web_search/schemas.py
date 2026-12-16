@@ -10,26 +10,30 @@ from typing import Any, Dict, List, Optional
 
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from .models import utc_now_iso
 
 
 class SearchResultItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str
     url: str
     description: str
-    engines: List[str] = []
-    published_date: Optional[str] = None
+    engines: List[str]
+    published_date: Optional[str]
     retrieved_at: str
-    full_content: Optional[str] = None
-    content_preview: Optional[str] = None
-    word_count: int = 0
-    fetch_status: str = "success"
-    error: Optional[str] = None
+    full_content: Optional[str]
+    content_preview: Optional[str]
+    word_count: int
+    fetch_status: str
+    error: Optional[str]
 
 
 class SearchResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     query: str
     results: List[SearchResultItem]
     total_results: int
@@ -37,15 +41,19 @@ class SearchResponse(BaseModel):
 
 
 class SummaryItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str
     url: str
     description: str
-    engines: List[str] = []
-    published_date: Optional[str] = None
+    engines: List[str]
+    published_date: Optional[str]
     retrieved_at: str
 
 
 class SummaryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     query: str
     results: List[SummaryItem]
     total_results: int
@@ -53,6 +61,8 @@ class SummaryResponse(BaseModel):
 
 
 class PageContent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     url: str
     content: str
     word_count: int

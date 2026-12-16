@@ -118,6 +118,15 @@ async def test_real_service_output_passes_kit_validator_dynamic():
     assert "result" not in result.structured_content  # proxied object not re-wrapped
 
 
+async def test_real_summaries_pass_kit_validator_eager():
+    # The summaries projection must also pass the kit server's schema validation with real output.
+    async with Client(_make_app_real("eager")) as client:
+        result = await client.call_tool("get_web_search_summaries", {"query": "q", "limit": 1})
+    assert not result.is_error
+    schemas.SummaryResponse.model_validate(result.structured_content)
+    assert result.structured_content["results"][0]["published_date"] == "3 days ago"
+
+
 async def test_dynamic_mode_hides_catalog_behind_search_and_call():
     async with Client(_make_app("dynamic")) as client:
         names = {t.name for t in await client.list_tools()}

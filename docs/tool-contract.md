@@ -30,7 +30,8 @@ Each tool returns both renderings from one source: `content[0].text` is the unch
 Result item: `title`, `url`, `description` (strings; empty string when an engine omitted them, never
 `null`); `engines` (array of engine labels that contributed this result, `[]` if none);
 `published_date` (the **engine-provided** publication date verbatim, e.g. `"2 days ago"` or an ISO date,
-or `null` when the engine gave none — never a retrieval time); `retrieved_at` (ISO-8601 UTC, stamped when
+or `null` when the engine gave none — never a retrieval time; when several engines returned the same URL
+it is the first date any of them supplied); `retrieved_at` (ISO-8601 UTC, stamped when
 the response is built — this is when *we* fetched it, distinct from `published_date`); `full_content`
 (extracted page text, `null` on extraction failure), `content_preview`, `word_count` (integer),
 `fetch_status` (`"success"` or `"error"` for this result's content extraction) and `error` (`null`, or the
@@ -110,14 +111,19 @@ Success example:
 
 ## Errors
 
-A tool-level failure sets `isError` on the result and returns `structuredContent.error` with
+A **tool-execution** failure sets `isError` on the result and returns `structuredContent.error` with
 `{ "code": string, "message": string, "details"?: object }`. `content[0].text` remains a human-readable
-message. Branch on `isError` first, then read `error.code` — never the text.
+message. Branch on `isError` first, then read `error.code` - never the text.
+
+> [!WARNING]
+> Not every `isError` carries an `error` object. Framework-level failures (a missing or invalid argument,
+> or an unknown tool name passed to `call_tool`) are returned by FastMCP with `isError` but **no**
+> `structuredContent`. Guard for a missing `error` object before indexing `["error"]["code"]`.
 
 | Code | Meaning |
 | --- | --- |
 | `url_not_allowed` | The requested URL failed the safety guard (scheme/host not allowed). |
-| `search_failed` | The search itself failed for `full_web_search` / `get_web_search_summaries`. |
+| `search_failed` | An unexpected error while running the search in `full_web_search` / `get_web_search_summaries`. (A search that simply returns no results - including when every engine errored - is an empty `success`, not `search_failed`.) |
 | `internal_error` | An unexpected failure in `get_single_web_page_content` after a disallowed-URL check. |
 | `output_validation_failed` | Emitted by the Service Kit when a result does not match its advertised `outputSchema`; not produced by this provider's code. |
 
