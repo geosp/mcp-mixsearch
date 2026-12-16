@@ -23,15 +23,15 @@ source. The shipped discovery default stays **eager** in this phase (a transitio
 
 ### 1. Pin and prove the upgrade
 
-- [ ] 1.1 Pin `mcp-service-kit @ git+...@v0.4.0` in `pyproject.toml`, regenerate `uv.lock`, and confirm
+- [x] 1.1 Pin `mcp-service-kit @ git+...@v0.4.0` in `pyproject.toml`, regenerate `uv.lock`, and confirm
       `fastmcp` resolves inside the kit's `>=4.1.3,<4.3` cap. Set the shipped discovery default to **eager**
       (via the app/server config so it is deterministic, not relying on ambient env), so `:main` behavior is
       unchanged from today. (R7, R8, D5) Verify: `uv sync --locked` clean; a default-initialized server shows
       the eager catalog.
-- [ ] 1.2 Keep the existing `tests/test_tools.py` behavior tests passing as-is: they build a bare
+- [x] 1.2 Keep the existing `tests/test_tools.py` behavior tests passing as-is: they build a bare
       `FastMCP("test")` and index the three tools directly, which stays eager, so change no assertion there.
       (R8) Verify: `uv run pytest tests/test_tools.py` green.
-- [ ] 1.3 Add a kit-server dynamic test that builds the discovery surface the kit installs —
+- [x] 1.3 Add a kit-server dynamic test that builds the discovery surface the kit installs —
       `MixSearchServer(...).create_mcp_app()` with an in-process fake `WebSearchService` (mirror the fixtures in
       `tests/test_server.py` and `tests/test_tools.py`), with discovery forced to dynamic for the test —
       discovers `full_web_search` by exact name via `search_tools`, calls it through `call_tool`, and asserts
@@ -40,22 +40,27 @@ source. The shipped discovery default stays **eager** in this phase (a transitio
 
 ### 2. Confirm the kit-v0.4.0 contract surface
 
-- [ ] 2.1 Using the kit-server app (discovery forced to dynamic), confirm it advertises
+- [x] 2.1 Using the kit-server app (discovery forced to dynamic), confirm it advertises
       `search_tools`/`call_tool`/`get_instructions`, per-tool `description` still carries the `instructions*.md`
       text, and server instructions reach the client via `get_instructions` without `bootstrap_instructions()`
       contradicting it; note any gap in `notes.md`. (D5) Verify: an assertion reads a tool description in
       dynamic mode and matches `instructions.md`.
-- [ ] 2.2 Confirm the eager-shipped-default and the `/health` route over HTTP via the kit HTTP app (as
+- [x] 2.2 Confirm the eager-shipped-default and the `/health` route over HTTP via the kit HTTP app (as
       `tests/test_server.py` does), not the stdio import check. (R7) Verify: `uv run pytest tests/test_server.py`
       green and `MCP_TRANSPORT=http` server answers `/health`.
 
 ### 3. Record and gate
 
-- [ ] 3.1 Run the manual check on stdio and Streamable HTTP in eager and dynamic modes against a live search,
+- [x] 3.1 Run the manual check on stdio and Streamable HTTP in eager and dynamic modes against a live search,
       record it in `docs/demos/<date>-kit-upgrade/README.md`, and add a `CHANGELOG.md` `Unreleased` entry noting
       the kit v0.4.0 pin and that dynamic discovery arrives in the next release (default stays eager here).
       (R6, R8) Verify: demo README lists machine, versions, commands, observed results; full `AGENTS.md` checks
       pass.
+
+> Finding during implementation: this server sets no server-level instructions, so the kit does not add
+> `get_instructions` — dynamic mode advertises only `search_tools` and `call_tool`, and detailed per-tool
+> text reaches clients via each tool's `description` (verified in `tests/test_discovery_contract.py`).
+> Phase 02's protocol test will not assert a `get_instructions` tool.
 
 ## Rollout
 
