@@ -1,6 +1,6 @@
 ---
 title: Typed structured MCP search output
-status: approved
+status: in-progress
 created: 2026-12-16
 updated: 2026-12-16
 risk: rigorous
