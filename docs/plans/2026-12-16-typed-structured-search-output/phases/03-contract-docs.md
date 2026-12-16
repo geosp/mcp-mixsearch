@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: Contract docs and protocol-level compliance
-status: in-progress
+status: done
 branch: feat/26-typed-structured-output
 base: 59adc43
 delivers: [R6, R7]

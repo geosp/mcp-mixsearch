@@ -1,13 +1,13 @@
 ---
 title: Typed structured MCP search output
-status: in-progress
+status: closed
 created: 2026-12-16
 updated: 2026-12-16
 risk: rigorous
 triggers: [public-contract, migration, architecture]
 design_review: { status: passed, rounds: 2, last: 2026-12-16 }
 approved: 2026-12-16
-adr_review: null
+adr_review: 2026-12-16
 ---
 
 # Typed structured MCP search output

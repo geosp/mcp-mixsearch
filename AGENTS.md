@@ -6,7 +6,7 @@ Shared instructions for every coding agent working in this repository. Claude Co
 
 MCP server for web search with multi-engine support and content extraction
 
-**Status:** active plan `docs/plans/2026-12-16-typed-structured-search-output` (draft, issue #26). The Docker image plan (`docs/plans/2026-11-17-docker-image-pins-code`) is closed. Update this line whenever a plan closes.
+**Status:** no active plan. The typed structured-search-output plan (`docs/plans/2026-12-16-typed-structured-search-output`, issue #26) is closed (release 2.0.0, PR pending); the Docker image plan (`docs/plans/2026-11-17-docker-image-pins-code`) is closed. Update this line whenever a plan closes.
 
 ## Read this first
 

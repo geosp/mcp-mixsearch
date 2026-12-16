@@ -151,3 +151,13 @@ delivered (pinned kit `v0.4.0`, compatibility/migration doc, dated 2.0.0 the own
 
 Nits C-1/S-3/S-4 fixed and re-verified (12 protocol+doc tests pass); C-2/F-6 accepted with reason.
 `impl_review` set `passed`; phase 03 → `impl-reviewed`.
+
+## 2026-12-16 · closed · whole plan
+
+All three phases `impl-reviewed` and `done` (19/19 tasks). ADR review: implementation-time decisions
+(completed D3 date-split, the fusion `published_date` carry that reconciled the "keep fusion unchanged"
+non-goal, and the dynamic-default flip) are recorded in `docs/decision-log.md`. `plan.md` status `done`,
+`adr_review` 2026-12-16; `AGENTS.md` status line updated (no active plan). Version bumped to 2.0.0 with a
+dated CHANGELOG entry and `docs/compatibility.md` migration notes for `geosp/mx-knowledge#9`. Full checks
+green: `ruff check`, `ruff format --check`, `mypy`, `pytest` (240 passed, 4 deselected),
+`sync_agents.py --check`. Delivery (push + PR) is the owner-facing outward step.
