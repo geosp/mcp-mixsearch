@@ -157,21 +157,19 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
             content = await web_search_service.extract_single_page(
                 url=url, max_content_length=max_content_length
             )
+            model = build_page_content(url, content)
+
+            response_text = f"**Page Content from: {url}**\n\n{content}\n\n"
+            response_text += f"**Word count:** {model.word_count}\n"
+
+            logger.info(f"MCP tool get_single_web_page_content completed: {model.word_count} words")
+            return ToolResult(
+                content=[TextContent(type="text", text=response_text)],
+                structured_content=model.model_dump(mode="json"),
+            )
         except UnsafeURLError as e:
             logger.warning(f"Blocked get_single_web_page_content for {url}: {e}")
             return error_envelope("url_not_allowed", f"URL not allowed: {e}")
         except Exception as e:
             logger.warning(f"get_single_web_page_content failed for {url}: {e}")
             return error_envelope("internal_error", str(e))
-
-        word_count = len(content.split())
-
-        response_text = f"**Page Content from: {url}**\n\n{content}\n\n"
-        response_text += f"**Word count:** {word_count}\n"
-
-        logger.info(f"MCP tool get_single_web_page_content completed: {word_count} words")
-        model = build_page_content(url, content)
-        return ToolResult(
-            content=[TextContent(type="text", text=response_text)],
-            structured_content=model.model_dump(mode="json"),
-        )

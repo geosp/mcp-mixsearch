@@ -67,9 +67,7 @@ async def test_full_search_advertises_schema_and_validates():
         assert "results" in tools["full_web_search"].output_schema["properties"]
         result = await client.call_tool("full_web_search", {"query": "q", "limit": 5})
     assert not result.is_error
-    schemas.SearchResponse.model_validate(
-        result.structured_content
-    )  # raises if it breaks the schema
+    schemas.SearchResponse.model_validate(result.structured_content)
     assert "Engines: BraveAPI, DDGS" in result.content[0].text
     assert "**Content Extraction Failed:** timeout" in result.content[0].text
 
@@ -136,6 +134,21 @@ async def test_summaries_schema_published_date_and_defaults():
     assert "engines" in items[1]
 
 
+class FailingSummaryService:
+    async def search_summaries(self, query, filters):
+        raise RuntimeError("summary engine exploded")
+
+
+async def test_summaries_failure_returns_structured_envelope():
+    async with Client(_app(FailingSummaryService())) as client:
+        result = await client.call_tool(
+            "get_web_search_summaries", {"query": "q"}, raise_on_error=False
+        )
+    assert result.is_error
+    assert result.structured_content["error"]["code"] == "search_failed"
+    assert "summary engine exploded" in result.content[0].text
+
+
 class EmptyService:
     async def search_summaries(self, query, filters):
         return {"query": query, "total_results": 0, "status": "success", "results": []}
@@ -154,13 +167,31 @@ async def test_empty_results_validate_as_empty_list():
     assert result.structured_content["total_results"] == 0
 
 
+async def test_full_search_empty_validates_as_empty_list():
+    async with Client(_app(EmptyService())) as client:
+        result = await client.call_tool("full_web_search", {"query": "q", "include_content": False})
+    schemas.SearchResponse.model_validate(result.structured_content)
+    assert result.structured_content["results"] == []
+    assert result.structured_content["total_results"] == 0
+
+
+async def test_all_three_tools_advertise_output_schema():
+    async with Client(_app(EmptyService())) as client:
+        tools = {t.name: t for t in await client.list_tools()}
+    for name in (
+        "full_web_search",
+        "get_web_search_summaries",
+        "get_single_web_page_content",
+    ):
+        assert tools[name].output_schema is not None
+        assert tools[name].output_schema.get("type") == "object"
+
+
 class PageService:
     def __init__(self, exc=None):
         self.exc = exc
 
     async def extract_single_page(self, url, max_content_length=None):
-        if isinstance(self.exc, UnsafeURLError):
-            raise self.exc
         if self.exc is not None:
             raise self.exc
         return "one two three"
@@ -205,6 +236,21 @@ class _OneEngine:
         ]
 
 
+class _DatedEngine:
+    name = "Fake"
+
+    async def search(self, query, filters):
+        return [
+            SearchResult(
+                title="Real",
+                url="https://r.example",
+                description="R",
+                engines=["Fake"],
+                published_date="5 days ago",
+            )
+        ]
+
+
 async def test_real_service_output_validates():
     # Drive the real WebSearchService projection (fake engine, no network) through the tool.
     service = WebSearchService(engines=[_OneEngine()], fallback_engine=None)
@@ -217,3 +263,40 @@ async def test_real_service_output_validates():
     item = result.structured_content["results"][0]
     assert item["engines"] == ["Fake"] and item["published_date"] is None and item["retrieved_at"]
     await service.aclose()
+
+
+async def test_real_engine_date_survives_full_and_summary_projections():
+    # BLOCK-1 regression: the engine-supplied date must reach structuredContent on BOTH projections
+    # after fusion, not be dropped when fusion rebuilds the merged SearchResult.
+    service = WebSearchService(engines=[_DatedEngine()], fallback_engine=None)
+    async with Client(_app(service)) as client:
+        full = await client.call_tool(
+            "full_web_search", {"query": "q", "limit": 1, "include_content": False}
+        )
+        summaries = await client.call_tool("get_web_search_summaries", {"query": "q", "limit": 1})
+    assert full.structured_content["results"][0]["published_date"] == "5 days ago"
+    assert summaries.structured_content["results"][0]["published_date"] == "5 days ago"
+    await service.aclose()
+
+
+class NullMetaService:
+    """A row whose required metadata is null — must degrade to empty strings, not fail the call."""
+
+    async def search_and_extract(
+        self, query, filters, include_content=True, max_content_length=None
+    ):
+        return {
+            "query": query,
+            "total_results": 1,
+            "status": "success",
+            "results": [{"title": None, "url": None, "description": None}],
+        }
+
+
+async def test_null_metadata_row_stays_a_success():
+    async with Client(_app(NullMetaService())) as client:
+        result = await client.call_tool("full_web_search", {"query": "q"}, raise_on_error=False)
+    assert not result.is_error  # a malformed row must not flip the whole call to isError (R2)
+    item = result.structured_content["results"][0]
+    assert item["title"] == "" and item["url"] == "" and item["description"] == ""
+    assert item["published_date"] is None

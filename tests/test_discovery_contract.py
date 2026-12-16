@@ -11,6 +11,9 @@ from starlette.testclient import TestClient
 
 import server
 from config import AppConfig
+from features.web_search import schemas
+from features.web_search.models import SearchResult
+from features.web_search.service import WebSearchService
 
 
 class FakeService:
@@ -62,6 +65,57 @@ def _make_app(mode: str):
     service = server.MixSearchService(config)
     service.web_search_service = FakeService()  # type: ignore[assignment]
     return server.MixSearchServer(config.server, service).create_mcp_app()
+
+
+class _DatedEngine:
+    """Returns a dated result; reaching the wire proves fusion carried published_date."""
+
+    name = "Fake"
+
+    async def search(self, query, filters):
+        return [
+            SearchResult(
+                title="R",
+                url="https://r.example",
+                description="D",
+                engines=["Fake"],
+                published_date="3 days ago",
+            )
+        ]
+
+
+def _make_app_real(mode: str):
+    config = AppConfig()
+    config.server.tool_discovery = mode
+    service = server.MixSearchService(config)
+    service.web_search_service = WebSearchService(engines=[_DatedEngine()], fallback_engine=None)  # type: ignore[assignment]
+    return server.MixSearchServer(config.server, service).create_mcp_app()
+
+
+async def test_real_service_output_passes_kit_validator_eager():
+    # The kit server's output validator enforces the advertised schema; real (fused) service
+    # output must be accepted, and the engine date must survive to the wire.
+    async with Client(_make_app_real("eager")) as client:
+        result = await client.call_tool(
+            "full_web_search", {"query": "q", "limit": 1, "include_content": False}
+        )
+    assert not result.is_error  # an output_validation_failed would set is_error
+    schemas.SearchResponse.model_validate(result.structured_content)
+    assert result.structured_content["results"][0]["published_date"] == "3 days ago"
+
+
+async def test_real_service_output_passes_kit_validator_dynamic():
+    async with Client(_make_app_real("dynamic")) as client:
+        result = await client.call_tool(
+            "call_tool",
+            {
+                "name": "full_web_search",
+                "arguments": {"query": "q", "limit": 1, "include_content": False},
+            },
+        )
+    assert not result.is_error
+    assert result.structured_content["results"][0]["published_date"] == "3 days ago"
+    assert "result" not in result.structured_content  # proxied object not re-wrapped
 
 
 async def test_dynamic_mode_hides_catalog_behind_search_and_call():
@@ -149,6 +203,26 @@ async def test_proxied_call_equals_direct_call():
     assert without_clock(proxied.structured_content) == without_clock(direct.structured_content)
     # Not re-wrapped: the object payload is the model itself, not {"result": {...}}.
     assert "result" not in proxied.structured_content
+
+
+async def test_direct_call_by_name_in_dynamic_matches_proxied():
+    # R6: a dynamic-mode client that already knows a tool name and calls it directly must get the
+    # same (unwrapped, schema-valid) result as a proxied call — not a hidden-tool miss or a re-wrap.
+    async with Client(_make_app("dynamic")) as client:
+        direct = await client.call_tool_mcp("full_web_search", {"query": "q", "limit": 5})
+        proxied = await client.call_tool_mcp(
+            "call_tool", {"name": "full_web_search", "arguments": {"query": "q", "limit": 5}}
+        )
+    assert not direct.is_error and not proxied.is_error
+    assert [b.text for b in direct.content] == [b.text for b in proxied.content]
+    assert "result" not in direct.structured_content
+    schemas.SearchResponse.model_validate(direct.structured_content)
+
+
+async def test_eager_mode_advertises_all_three_service_tools():
+    async with Client(_make_app("eager")) as client:
+        names = {t.name for t in await client.list_tools()}
+    assert {"full_web_search", "get_web_search_summaries", "get_single_web_page_content"} <= names
 
 
 def test_health_reports_version_over_kit_http_app():

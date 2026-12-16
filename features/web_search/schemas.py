@@ -68,10 +68,10 @@ def build_search_response(data: Dict[str, Any]) -> SearchResponse:
     """Build the full search boundary model from a service ``search_and_extract`` dict."""
     items = [
         SearchResultItem(
-            title=result["title"],
-            url=result["url"],
-            description=result["description"],
-            engines=result.get("engines", []),
+            title=result.get("title") or "",
+            url=result.get("url") or "",
+            description=result.get("description") or "",
+            engines=result.get("engines", []) or [],
             published_date=result.get("published_date") or None,
             retrieved_at=utc_now_iso(),
             full_content=_blank_to_none(result.get("full_content", "")),
@@ -94,10 +94,10 @@ def build_summary_response(data: Dict[str, Any]) -> SummaryResponse:
     """Build the summary boundary model from a service ``search_summaries`` dict."""
     items = [
         SummaryItem(
-            title=result["title"],
-            url=result["url"],
-            description=result["description"],
-            engines=result.get("engines", []),
+            title=result.get("title") or "",
+            url=result.get("url") or "",
+            description=result.get("description") or "",
+            engines=result.get("engines", []) or [],
             published_date=result.get("published_date") or None,
             retrieved_at=utc_now_iso(),
         )

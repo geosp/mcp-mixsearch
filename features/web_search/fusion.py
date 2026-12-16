@@ -103,6 +103,7 @@ def _merge(group: _Group, engine_names: Sequence[str]) -> SearchResult:
         url=best.url,
         description=description,
         timestamp=best.timestamp,
+        published_date=best.published_date,
         engines=[engine_names[i] for i in engine_indexes],
     )
 

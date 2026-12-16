@@ -96,3 +96,30 @@ All three reviewers completed; the sole Major (C1) is fixed with a test, no Bloc
 Nits. A round-2 re-check is **waived** (logged reason): the only Major was missing test coverage, the fix
 added tests and a defensive guard with no change to the reviewed shipped behavior, and all three lenses
 reported the behavior itself correct. `impl_review` set `passed`; phase 01 → `impl-reviewed`.
+
+## 2026-12-16 · impl-review · phase 02 · round 1 · findings
+
+Diff base `c55d475..4f637d1`. Reviewers: contract · failure · scope (raw reports `impl-review-02-*.md`).
+Full suite green at the reviewed commit. The three lenses converged on one Blocker and the same Majors.
+
+| ID | Sev | Lens | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| B1 | Blocker | failure/scope | `fusion._merge` rebuilt `SearchResult` without `published_date`, so the engine date was silently nulled on the real full+summary path; no test caught it (real-service test used a date-less engine) | fixed: `_merge` carries `published_date`; completed the D3 split (engines stamp `timestamp`=retrieval time, engine date only in `published_date`); new `test_real_engine_date_survives_full_and_summary_projections` + dated-engine real-service tests |
+| M1 | Major | contract/scope | D3 "instead of folding into timestamp" not implemented and the decision-log line misstated it (fold retained) | fixed: completed the split in `engines.py`, so the code now matches D3 and the decision-log; `test_engines.py` assertions moved to `published_date` |
+| M2 | Major | contract/failure | engine→wire verbatim path untested (only fake service dicts asserted `published_date`) | fixed: `test_engines.py` Brave/DDGS `published_date` assertions (verbatim + null) |
+| M3 | Major | contract/failure | real `WebSearchService` output never validated against the advertised schema on the real kit server in either mode (only fixtures passed the kit validator) | fixed: `test_real_service_output_passes_kit_validator_eager`/`_dynamic` drive a real fused service through `create_mcp_app` |
+| M4 | Major | failure | a single null/None-metadata row flipped the whole call to `search_failed`, discarding good rows + Markdown; builder error mislabeled | fixed: builders coerce null title/url/description to `""` (R4); `test_null_metadata_row_stays_a_success` |
+| M5 | Major | failure | direct-by-name call in dynamic mode untested (R6 direct leg only ran eager) | fixed: `test_direct_call_by_name_in_dynamic_matches_proxied` |
+| N1 | Nit | contract | `outputSchema` presence asserted for only 1 of 3 tools | fixed: `test_all_three_tools_advertise_output_schema` |
+| N2 | Nit | contract | summaries error envelope wired but unexercised | fixed: `test_summaries_failure_returns_structured_envelope` |
+| N3 | Nit | failure/scope | single-page model build outside the try → a post-extract bug bypassed the envelope; `word_count` computed twice | fixed: build moved inside the try, single source via `model.word_count` |
+| N4 | Nit | contract | full-search empty path not validated (summaries only) | fixed: `test_full_search_empty_validates_as_empty_list` |
+| N5 | Nit | contract/scope | eager opt-out "three tools" only indirect | fixed: `test_eager_mode_advertises_all_three_service_tools` |
+| N6 | Nit | contract/failure | `get_instructions` not advertised (no server instructions) | accepted: unchanged from phase 01; phase 03 protocol test must not assert it |
+| N7 | Nit | contract | text + structured built from one dict in parallel, not text-from-model | accepted: R3 byte-for-byte forces the unchanged Markdown builder |
+| N8 | Nit | failure/scope | `error_envelope` `details` never populated | accepted: optional per D4/notes; harmless |
+| N9 | Nit | failure | invalid non-empty `MCP_TOOL_DISCOVERY` crashes at load | accepted: fails loudly on a typo; plan promised only empty handling |
+| N10 | Nit | contract/failure | empty-string engine value collapses to `null` via `or None` | accepted: empty-as-absent is R4-consistent |
+
+Round 1: 1 Blocker + 5 Majors + 10 Nits. All Blocker/Major and N1–N5 fixed with exposing tests
+(228 passed, `ruff`/`mypy` clean). N6–N10 accepted with reason. Round-2 confirmation review pending.
