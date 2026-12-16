@@ -38,9 +38,12 @@ the diff (issue: "Avoid changes to unrelated search or ranking logic").
 ## D2 · `output_schema=` + `-> ToolResult`
 
 Verified against installed FastMCP 4.1.4. Behavior of `Tool.convert_result` (`fastmcp/tools/base.py`,
-method `convert_result`): a returned `ToolResult` is passed through untouched, and when the tool has an
-`output_schema` the `structured_content` is emitted unwrapped unless the schema carries
-`x-fastmcp-wrap-result` (it does not for an object model), so the payload is the model dump directly.
+method `convert_result`): a returned `ToolResult` is passed through untouched at the top of the method, so
+the emitted `structured_content` is exactly what the tool put in the `ToolResult` — for an object model that
+means the dump, unwrapped (the `x-fastmcp-wrap-result` wrap branch runs only for non-`ToolResult` raw returns,
+so it does not apply here; the probe below confirms the object payload comes back unwrapped). Build the text
+block as `TextContent(text=markdown)` (it is a keyword-only pydantic model); a bare string in a list would be
+JSON-serialized as text and break R3.
 
 The return annotation drives mypy and is *not* the schema source once `output_schema=` is set, so annotate
 `-> ToolResult` (the thing actually returned) and pass `output_schema=Model.model_json_schema()` for the
@@ -66,6 +69,12 @@ vs ISO). To honor D3/R4, engines keep that raw value in a new `SearchResult.publ
 absent) instead of folding it into `timestamp`; the boundary builder sets `retrieved_at = utc_now_iso()` at
 build time. `published_date` is the engine string verbatim — no normalization, no fabrication — so it is
 null exactly when the engine supplied nothing. This is the one engine touch the plan allows.
+
+The `full_web_search` path carries the field because it returns `r.to_dict()` (all fields); the
+`search_summaries` path hand-builds a reduced dict and must be extended to include `published_date` (phase 02
+task 1.1), or a summary's `published_date` would always be null. The boundary models and the builder live in
+a new `features/web_search/schemas.py` (not `models.py`, which D1 keeps transport-agnostic), and the three
+error paths share one `error_envelope()` helper.
 
 ## D5 · Discovery-default consequence
 

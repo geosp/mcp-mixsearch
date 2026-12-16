@@ -46,24 +46,28 @@ fixed finding came back. Open Majors below are refinements to apply before appro
 
 | ID | Sev | Lens | Finding | Resolution |
 | --- | --- | --- | --- | --- |
-| G1 | Major | codebase-fit | Task 2.3's new error `ToolResult` drops the human prose, so `test_single_page_unsafe_url_is_a_tool_error` (asserts a prose substring) would break | open — fix: keep the message in `content` and in `error.message`; update or keep that test in phase 02 |
-| G2 | Major | zoom-out | `search_summaries` projection drops `published_date`, so `SummaryItem.published_date` is always null (contradicts R1/R4/D3) | open — fix: forward `published_date` in the summaries dict (phase 02 1.1/2.2) |
-| G3 | Major | zoom-out | Single-page non-`UnsafeURLError` failure is prose-only; `internal_error` code is documented but never emitted | open — fix: wrap other page-tool exceptions as `internal_error` (phase 02 2.3) |
-| G4 | Major | zoom-out | The auto `main`/`latest` image flips discovery at the phase-01 merge before phase 02, before the benefit — "single release" guard misses the image channel (ADR-0002, docker-publish.yml) | open — fix: decide publish gating for this breaking release (tag-only publish, or state `:main` carries the break first + eager opt-out) |
-| G5 | Major | fresh-reader | Summary "lands alone in phase 01" reads as shipping 01 before 02; Rollout says ship together | open — fix: Summary wording = "its own PR, shipped in one release with 02" |
-| G6 | Major | fresh-reader | `ToolResult`, `call_tool`, `max_content_length` used but not defined | open — fix: add Terms entries |
-| G7 | Major | fresh-reader | Risks bullet says "no re-wrap requirement is stated in D2/phase 01", self-defeating; the requirement IS in R6/phase 01/notes | open — fix: reword to point at R6/phase 01 |
-| G8 | Major | fresh-reader | Field inventory lives in `notes.md`, not plan.md, so plan-only readers can't verify R1 | contested: writing.md puts mechanics in `notes.md` and R1 links `notes.md#fields`; codebase-fit r2 verified every field against real service output. Plan stays human-sized by design |
-| G9 | Nit | codebase-fit | `TextContent` snippet is positional; must be `TextContent(text=...)` | open — fix snippet in D2/notes |
-| G10 | Nit | codebase-fit | notes D2 attributes unwrapping to the `x-fastmcp-wrap-result` branch; a returned `ToolResult` is passed through before that branch | open — fix notes wording (mechanism = passthrough) |
-| G11 | Nit | codebase-fit | `jsonschema` used in the phase-03 compliance test but not in `pyproject` deps | open — fix: add `jsonschema` to the `dev` group |
-| G12 | Nit | codebase-fit | Phase 01 task 1.1 checks `/health` in stdio; `/health` is HTTP-only | open — fix: check `/health` in http mode / via `test_server.py` |
-| G13 | Nit | zoom-out | Boundary models + builder have no module; `models.py` should stay wire-free | open — fix: place in `features/web_search/schemas.py` |
-| G14 | Nit | zoom-out | Error envelope hand-repeated; factor an `error_envelope()` helper | open — fix: helper in phase 02 |
-| G15 | Nit | zoom-out | R1 "every field it can return" is false for the error shape (success schema only) | open — fix: R1/phase-03 = "every success field"; error shape documented separately |
-| N7 | Nit | zoom-out | Dual full-content payload | accepted (unchanged): mandated by issue; Risks note covers cost |
+| G1 | Major | codebase-fit | Task 2.3's new error `ToolResult` drops the human prose, breaking `test_single_page_unsafe_url` | fixed: phase 02 2.3 keeps "URL not allowed: …" in `content` and `error.message`, test stays green |
+| G2 | Major | zoom-out | `search_summaries` projection drops `published_date` → always null for summaries | fixed: phase 02 1.1 forwards `published_date` through the summaries dict; notes.md#d3 |
+| G3 | Major | zoom-out | Single-page non-`UnsafeURLError` prose-only; `internal_error` documented but never emitted | fixed: phase 02 2.3 wraps other extract failures as `internal_error`; covered in 3.1 |
+| G4 | Major | zoom-out | Auto `main`/`latest` image flips discovery at phase-01 merge before phase 02 | fixed: owner chose sequencing the default flip into phase 02 (phase 01 pins eager, phase 02 flips dynamic) — no CI change; Rollout updated |
+| G5 | Major | fresh-reader | Summary "lands alone in phase 01" read as shipping 01 before 02 | fixed: Summary "its own PR, shipped in one release with phase 02" |
+| G6 | Major | fresh-reader | `ToolResult`, `call_tool`, `max_content_length` used but undefined | fixed: Terms bullets added |
+| G7 | Major | fresh-reader | Risks line "no re-wrap requirement is stated …" was self-contradicting | fixed: reworded to point at R6 + phase 01 1.3 |
+| G8 | Major | fresh-reader | Field inventory lives in `notes.md`, not plan.md | contested: writing.md keeps mechanics in `notes.md`; R1 links `notes.md#fields`; codebase-fit r2 verified every field against real service output |
+| G9 | Nit | codebase-fit | `TextContent` snippet positional; must be `TextContent(text=...)` | fixed: notes.md#d2 + phase 02 snippets |
+| G10 | Nit | codebase-fit | notes D2 blamed the wrap branch; returned `ToolResult` passes through earlier | fixed: notes.md#d2 mechanism corrected |
+| G11 | Nit | codebase-fit | `jsonschema` used in phase-03 test but not declared | fixed: phase 03 1.1 adds `jsonschema` to `dev` group |
+| G12 | Nit | codebase-fit | Phase 01 1.1 checks `/health` in stdio; it's HTTP-only | fixed: phase 01 2.2 checks `/health` over the HTTP app |
+| G13 | Nit | zoom-out | Boundary models/builder module unnamed; `models.py` should stay wire-free | fixed: phase 02 1.2 + notes place them in `features/web_search/schemas.py` |
+| G14 | Nit | zoom-out | Error envelope hand-repeated; factor a helper | fixed: phase 02 1.3 `error_envelope()` helper |
+| G15 | Nit | zoom-out | R1 "every field" false for the error shape (success schema only) | fixed: R1/phase 03 wording = "successful result"; error documented separately |
+| N7 | Nit | zoom-out | Dual full-content payload | accepted: mandated by issue; Risks note covers cost |
 
-Outcome: `design_review` stays `changes-requested` (round 2, the final round). G1–G7 (Majors) and the Nits
-are refinements within the approved intent; the one genuine external decision is **G4** (how the breaking
-discovery default reaches the auto-published `main`/`latest` image). Per the skill, a review does not pass
-with Majors open — apply the fixes (or accept/waive) then approve.
+Outcome: all round-2 Majors fixed or contested; no Blocker/Major open. `design_review` set to `passed`
+(rounds 2, the final round). G4's external decision (breaking default vs the auto-published `:main` image)
+was resolved by the owner as sequencing the default flip into phase 02, needing no CI change.
+
+## 2026-12-16 · approved · whole plan
+
+`gate approve` PASS (design review `passed`). Approved the plan and all three phases (each `design_review`
+status `passed`). Owner decisions recorded in D3, D4, D5 and the round-2 G4 resolution.

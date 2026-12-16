@@ -1,13 +1,13 @@
 ---
 phase: 3
 title: Contract docs and protocol-level compliance
-status: draft
+status: approved
 branch: null
 base: null
 delivers: [R6, R7]
-design_review: { status: changes-requested, rounds: 2, last: 2026-12-16 }
+design_review: { status: passed, rounds: 2, last: 2026-12-16 }
 impl_review: { status: none, rounds: 0, last: null }
-approved: null
+approved: 2026-12-16
 ---
 
 # Phase 03 · Contract docs and protocol-level compliance
@@ -26,15 +26,17 @@ migration notes for `mx-knowledge#9` to pin.
       mode, find each tool by exact name, invoke (direct or proxied), branch on `isError` then
       `structured_content.error.code`, and `jsonschema.validate` the success payload — across eager and dynamic
       modes and stdio and Streamable HTTP — asserting the proxied object result is unwrapped and equals the
-      direct call, and parsing no `content` text. (R6) Verify: the test drives all three tools end-to-end and
-      passes over both transports.
+      direct call, and parsing no `content` text. Add `jsonschema` to the `pyproject.toml` `dev` group (the
+      test imports it directly; today it is only transitive). (R6) Verify: the test drives all three tools
+      end-to-end and passes over both transports.
 
 ### 2. Document the contract
 
-- [ ] 2.1 Document each tool's fields (semantics, optionality, `published_date` vs `retrieved_at`,
-      `fetch_status`/`error`, `engines`), the structured error envelope and its codes, and text/structured
-      compatibility, with one example MCP response per tool. (R1, R2, R5) Verify: doc examples validate against
-      the advertised schemas.
+- [ ] 2.1 Document each tool's success-schema fields (semantics, optionality, `published_date` vs
+      `retrieved_at`, `fetch_status`/`error`, `engines`) and, separately, the error envelope and its codes
+      (`url_not_allowed`, `search_failed`, `internal_error`, and the kit's `output_validation_failed`), plus
+      text/structured compatibility, with one example success response and one example error response per tool.
+      (R1, R2, R5) Verify: doc success examples validate against the advertised schemas.
 
 ### 3. Release for downstream pinning
 

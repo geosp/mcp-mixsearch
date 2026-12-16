@@ -1,12 +1,12 @@
 ---
 title: Typed structured MCP search output
-status: draft
+status: approved
 created: 2026-12-16
 updated: 2026-12-16
 risk: rigorous
 triggers: [public-contract, migration, architecture]
-design_review: { status: changes-requested, rounds: 2, last: 2026-12-16 }
-approved: null
+design_review: { status: passed, rounds: 2, last: 2026-12-16 }
+approved: 2026-12-16
 adr_review: null
 ---
 
@@ -21,7 +21,8 @@ release v0.4.0 (D6), which adds server-side output validation and makes dynamic 
 clients that read the full catalog move to `search_tools`→`call_tool` or set `MCP_TOOL_DISCOVERY=eager`.
 Publication date (engine-provided, else null) splits from retrieval time (D3); tool failures, on any tool,
 carry a machine-readable error envelope (D4). Main risk: the kit jump flips discovery and validates typed
-output, so the upgrade lands alone in phase 01 and every path is re-checked in both modes before schemas land.
+output, so the upgrade lands as its own PR — shipped in one release with phase 02 — and every path is
+re-checked in both modes before schemas land.
 
 ```text
 service result (SearchResult/dict) ──► boundary model ──► ToolResult(content=[markdown],
@@ -71,16 +72,22 @@ predates output validation and predates the discovery-default change.
 - **`get_instructions`**: the reserved tool that returns the server's detailed instructions in dynamic mode;
   per-tool text from `features/web_search/instructions*.md` stays the tool `description`.
 - **Transports**: stdio and Streamable HTTP, the two ways a client connects.
+- **ToolResult**: the FastMCP return object a tool emits, with `content` (human-readable blocks),
+  `structured_content` (the machine payload) and `is_error`.
+- **Direct / proxied call**: a direct call is `tools/call` of a tool's own name; a proxied call (dynamic
+  mode) calls the reserved `call_tool` with `{name, arguments}`. R6 requires the two to agree.
+- **`max_content_length`**: the extracted-text cap (server config default 500000 chars, overridable per
+  call) that bounds how much page text a result carries.
 - **Structured error envelope**: `structuredContent.error = {code, message, details?}` on an error result.
 
 ## Requirements
 
 ### R1 · Every tool advertises a documented output schema
 
-Each of the three tools advertises an `outputSchema` naming every field it can return (inventory in
-`notes.md#fields`).
+Each of the three tools advertises an `outputSchema` naming every field of its successful result (inventory
+in `notes.md#fields`); the error envelope is documented separately and is not part of the success schema.
 - **Given** a client reading the contract in either mode, **when** it inspects a tool, **then**
-  `outputSchema` is present and lists every result field.
+  `outputSchema` is present and lists every successful result field.
 
 ### R2 · Successful calls return schema-valid structuredContent
 
@@ -197,23 +204,31 @@ staying on v0.3.0 (no server-side output validation). The kit caps FastMCP `>=4.
 
 ## Risks
 
-- Kit v0.2.1→v0.4.0 flips discovery and turns malformed typed output into errors → land the upgrade alone in
-  phase 01 and run the suite plus a live check in both modes before schemas land.
+- Kit v0.2.1→v0.4.0 flips discovery and turns malformed typed output into errors → land the upgrade as its
+  own PR and run the suite plus a live check in both modes before schemas land.
 - Server-side validation rejects a result whose fields drift from the model → tests validate real service
   output (not only fixtures) against the advertised schema, and text/structured agree by construction.
-- A proxied call could re-wrap an object result to `{"result": …}` → assert proxied equals direct, unwrapped
-  (R6); no re-wrap requirement is stated in D2/phase 01.
+- A proxied call could re-wrap an object result to `{"result": …}` → R6 states the no-re-wrap requirement and
+  phase 01 task 1.3 asserts the proxied result equals the direct call, unwrapped.
+- The auto `main`/`latest` image moves on every push to `main` and prod compose pins `:main` (ADR-0002), so a
+  phase-01-only merge would flip discovery on `:main` before phase 02's benefit → gate image publish on the
+  version tag for this breaking release (see Rollout).
 - Existing text-only clients break if Markdown changes → keep the current asserted text byte-for-byte (R3).
 - Every call now sends both full Markdown and a full structured copy, so a large `full_content` is serialized
-  twice and validated server-side → `max_content_length` bounds it; note the payload/latency cost; keep both
-  because the issue mandates backward-compatible text.
+  twice and validated server-side → `max_content_length` bounds it; keep both because the issue mandates
+  backward-compatible text.
 - `fastmcp` upper cap (`<4.3`) is enforced by the kit → the repo's `uv.lock` stays in range; documented here.
 
 ## Rollout & rollback
 
 Phases land in order, each behind its own PR: kit upgrade (01), typed output (02), docs + protocol test (03).
 Only the owner tags releases; ship a single versioned release that carries both phase 01 and 02 together so
-clients do not get the breaking discovery change without the structured benefit. The one safe rollback after
+clients do not get the breaking discovery change without the structured benefit. To keep the auto-published
+`:main`/`latest` image (which moves on every `main` push and is pinned by prod compose, ADR-0002) from
+carrying the break early, the discovery-default **flip** is sequenced into phase 02: phase 01 upgrades to
+v0.4.0 but pins the shipped default to eager (so `:main` behaves as today), and phase 02 flips the shipped
+default to dynamic in the same change that lands `structuredContent`. No publish-workflow change is needed.
+The one safe rollback after
 01 and 02 are shipped is the `MCP_TOOL_DISCOVERY=eager` config toggle (restores the old catalog with no code
 change); reverting the phase-01 PR alone after phase 02 ships breaks the build, because the typed output
 relies on the v0.4.0 validator. No data or storage migrations.
@@ -241,8 +256,8 @@ relies on the v0.4.0 validator. No data or storage migrations.
 
 | Phase | Title | Status | Tasks |
 | --- | --- | --- | --- |
-| 01 | Upgrade Service Kit to the contract release | draft | 0/5 |
-| 02 | Typed output schemas and structuredContent | draft | 0/7 |
+| 01 | Upgrade Service Kit to the contract release | draft | 0/6 |
+| 02 | Typed output schemas and structuredContent | draft | 0/9 |
 | 03 | Contract docs and protocol-level compliance | draft | 0/4 |
 
 ## Decision log
