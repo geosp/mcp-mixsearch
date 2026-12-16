@@ -256,7 +256,7 @@ relies on the v0.4.0 validator. No data or storage migrations.
 
 | Phase | Title | Status | Tasks |
 | --- | --- | --- | --- |
-| 01 | Upgrade Service Kit to the contract release | draft | 0/6 |
+| 01 | Upgrade Service Kit to the contract release | done | 6/6 |
 | 02 | Typed output schemas and structuredContent | draft | 0/9 |
 | 03 | Contract docs and protocol-level compliance | draft | 0/4 |
 

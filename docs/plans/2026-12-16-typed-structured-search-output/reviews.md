@@ -71,3 +71,28 @@ was resolved by the owner as sequencing the default flip into phase 02, needing 
 
 `gate approve` PASS (design review `passed`). Approved the plan and all three phases (each `design_review`
 status `passed`). Owner decisions recorded in D3, D4, D5 and the round-2 G4 resolution.
+
+## 2026-12-16 · impl-review · phase 01 · round 1 · passed
+
+Diff base `b67aaef..2cb984d`. Reviewers: contract ✅ · failure ✅ · scope ✅ (raw reports
+`impl-review-01-*.md`). Mechanical check: 0 errors, 0 unticked tasks, R7/R8 have scenarios. Full suite green.
+
+| ID | Sev | Lens | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| C1 | Major | contract | `MCP_TOOL_DISCOVERY` opt-out (the plan's only named rollback + public contract) untested; env branch dead in suite | fixed: `test_discovery_env_optout_wins` + delenv-isolated default test |
+| F1 | Low | failure | empty `MCP_TOOL_DISCOVERY=` (cleared .env/compose) crashes instead of eager fallback | fixed: falsy check in `config.py`; `test_empty_discovery_env_falls_back_to_eager` (mutation-checked) |
+| S1 | Nit | scope | dynamic-hiding asserted at one-tool scope, not whole catalog | fixed: assert all three service tools hidden |
+| S2 | Nit | scope | eager default asserted as a field, not the advertised catalog | fixed: `test_default_shipped_server_advertises_eager_catalog` |
+| S3 | Nit | contract/scope | default test not env-isolated → CI flake | fixed: `monkeypatch.delenv` |
+| S4 | Nit | contract | `/health` test in the discovery-contract file | accepted: it covers the kit `create_mcp_app` path the old bare-FastMCP health test did not |
+| S5 | Nit | contract | test-local `FakeService` duplicates `test_tools.py` | accepted: reduced fixture; no shared-helper need |
+| S6 | Nit | failure/scope | `uv.lock` revision regressed 5→3 under local uv | accepted: `uv sync --locked` clean under CI's uv 0.13.5 (reviewers verified); cosmetic |
+| S7 | Nit | contract/scope | stdio transport not covered in automation | accepted: protocol matrix is phase 03 (task 1.1, both transports) |
+| S8 | Nit | contract | object-result no-re-wrap unobservable (tools still `-> str`) | accepted: observable in phase 02 |
+| S9 | Nit | contract/failure/scope | `get_instructions` not advertised (no server-level instructions) | accepted: documented; phase 03 protocol test must not assert it |
+| S10 | Nit | contract | override reads `os.environ` (couples to load ordering) | accepted: ordering verified by failure/scope reviewers (CLI/`.env`/env precedence holds) |
+
+All three reviewers completed; the sole Major (C1) is fixed with a test, no Blocker, remaining items are
+Nits. A round-2 re-check is **waived** (logged reason): the only Major was missing test coverage, the fix
+added tests and a defensive guard with no change to the reviewed shipped behavior, and all three lenses
+reported the behavior itself correct. `impl_review` set `passed`; phase 01 → `impl-reviewed`.

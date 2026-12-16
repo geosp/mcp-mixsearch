@@ -1,12 +1,12 @@
 ---
 phase: 1
 title: Upgrade Service Kit to the contract release
-status: in-progress
+status: done
 branch: feat/26-typed-structured-output
 base: b67aaefdc9d7fb3aae4f6bed4ea89c499ca3c23d
 delivers: [R7, R8]
 design_review: { status: passed, rounds: 2, last: 2026-12-16 }
-impl_review: { status: none, rounds: 0, last: null }
+impl_review: { status: passed, rounds: 1, last: 2026-12-16 }
 approved: 2026-12-16
 ---
 
