@@ -1,1 +1,39 @@
 # Reviews · Typed structured MCP search output
+
+## 2026-12-16 · design-review · whole plan · round 1 · changes-requested
+
+Commit `50f4a0c`. Reviewers: fresh reader ✅ · codebase fit ✅ · zoom out ✅ (raw reports in
+`docs/reviews/2026-12-16-typed-structured-search-output/raw/`). Full-lens round per policy (rigorous).
+
+| ID | Sev | Lens | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| F1 | Blocker | codebase-fit/zoom-out | `published_date` (D3/R4/task) unreadable on the read path; engines fold date into `timestamp`, Non-goal forbids touching them | fixed: Non-goals/D3/R4/Impact + phase 02 task 1.1 (engine carries `published_date`); notes.md#d3; decision-log at impl |
+| F16 | Blocker | fresh-reader | Empty `## Decision log` heading reads as dropped content | fixed: explanatory note under the heading |
+| F2 | Major | codebase-fit | `-> Model` returning `ToolResult` fails repo `mypy strict` | fixed: D2 → `output_schema=` + `-> ToolResult` (verified); notes.md#d2 |
+| F3 | Major | zoom-out | Error envelope promised for every tool but wired for one | fixed: D4/R5 cover all tools; phase 02 2.1/2.2 add `search_failed` |
+| F4 | Major | codebase-fit | notes D1 "verified: dataclass yields no schema" claim was tested on a tuple, is wrong | fixed: re-probed (dataclass DOES schema); D1/notes reason corrected |
+| F5 | Major | codebase-fit | Phase 02 changes tool output but has no CHANGELOG task | fixed: phase 02 task 4.1 |
+| F6 | Major | codebase-fit/zoom-out | Kit-v0.4.0 behaviors stated as settled fact, unverifiable in pinned v0.2.1 | accepted: sourced from kit release notes/CONTRACT.md; re-verified in phase 01 (D5, Assumptions, notes.md#d5) |
+| F7 | Major | codebase-fit/zoom-out | Dynamic tests bypass the kit layer (bare `FastMCP`) | fixed: phase 01 1.3/2.1 build kit-server app; notes.md#d5 |
+| F8 | Major | zoom-out | Proxied call may re-wrap an object result to `{"result": …}` | fixed: R6 + phase 01 1.3 assert no re-wrap; notes recipe |
+| F9 | Major | codebase-fit | Task 2.3 drops the single-page Markdown and omits R3 | fixed: phase 02 2.3 uses ToolResult, adds R3 |
+| F10 | Major | zoom-out | Rollback conflates safe config toggle with unsafe whole-PR revert | fixed: Rollout & rollback rewritten (safe toggle + release granularity) |
+| F11 | Major | fresh-reader | No consolidated field inventory; R1/R2 goals with no mechanism | fixed: notes.md#fields; R1 links it |
+| F12 | Major | fresh-reader | Terms used but undefined (Service Kit, FastMCP, get_instructions, instructions*.md, transports, SearchResult) | fixed: Terms section + inline |
+| F13 | Major | fresh-reader | R3 "byte for byte" has no stated baseline source | fixed: R3 cites current `tests/test_tools.py` assertions as golden |
+| F14 | Major | fresh-reader | Error-code namespace undefined | fixed: codes in D4 + notes.md#fields |
+| F15 | Major | fresh-reader | Dynamic-instruction channel (get_instructions vs per-tool) not shown | fixed: notes.md#d5 + phase 01 2.1 verify |
+| F17 | Major | fresh-reader | Summary omits client-migration consequence and empty/partial validation | fixed: Summary updated |
+| N1 | Nit | codebase-fit | `ToolResult`/`TextContent` import paths unnamed | accepted: implementer names `fastmcp.tools` / `mcp.types` |
+| N2 | Nit | codebase-fit | `config.py` in Impact though not edited | fixed: removed from Impact |
+| N3 | Nit | codebase-fit/zoom-out | Empty-string vs null mapping unspecified | fixed: Assumptions + phase 02 1.2 |
+| N4 | Nit | codebase-fit | `retrieved_at` should reuse `utc_now_iso()` | fixed: Assumptions + phase 02 1.2 |
+| N5 | Nit | codebase-fit | `docs/decision-log.md` engines rationale goes stale | fixed: phase 02 4.1 logs the change |
+| N6 | Nit | codebase-fit | Phase 01 `delivers` claimed R6 it can only partly show | fixed: phase 01 delivers R7,R8 |
+| N7 | Nit | zoom-out | Dual full-content payload + validation cost | accepted: dual output mandated by issue; Risks note added |
+| N8 | Nit | zoom-out | Overlapping calls can exceed concurrency (pre-existing) | accepted: out of scope |
+| N9 | Nit | fresh-reader | Readability: long/duplicated Summary & risk sentences | fixed: trimmed; `-> ToolResult` phrasing fixed in D1/D2 |
+| N10 | Nit | fresh-reader | R8 bundled three rules | fixed: reduced to two testable rules |
+
+Round 1 set `design_review: changes-requested` (Blockers/Majors fixed in-session; a confirmation round with
+fresh full-lens reviewers is due).
