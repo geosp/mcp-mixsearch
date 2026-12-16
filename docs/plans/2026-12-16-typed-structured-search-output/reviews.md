@@ -37,3 +37,33 @@ Commit `50f4a0c`. Reviewers: fresh reader ✅ · codebase fit ✅ · zoom out �
 
 Round 1 set `design_review: changes-requested` (Blockers/Majors fixed in-session; a confirmation round with
 fresh full-lens reviewers is due).
+
+## 2026-12-16 · design-review · whole plan · round 2 · changes-requested
+
+Commit `c1ab8eb`. Reviewers: fresh reader ✅ · codebase fit ✅ · zoom out ✅ (raw reports
+`design-review-02-*.md`). Final round (policy `round_limit: 2`); no new Blocker. All round-1 fixes held; no
+fixed finding came back. Open Majors below are refinements to apply before approval.
+
+| ID | Sev | Lens | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| G1 | Major | codebase-fit | Task 2.3's new error `ToolResult` drops the human prose, so `test_single_page_unsafe_url_is_a_tool_error` (asserts a prose substring) would break | open — fix: keep the message in `content` and in `error.message`; update or keep that test in phase 02 |
+| G2 | Major | zoom-out | `search_summaries` projection drops `published_date`, so `SummaryItem.published_date` is always null (contradicts R1/R4/D3) | open — fix: forward `published_date` in the summaries dict (phase 02 1.1/2.2) |
+| G3 | Major | zoom-out | Single-page non-`UnsafeURLError` failure is prose-only; `internal_error` code is documented but never emitted | open — fix: wrap other page-tool exceptions as `internal_error` (phase 02 2.3) |
+| G4 | Major | zoom-out | The auto `main`/`latest` image flips discovery at the phase-01 merge before phase 02, before the benefit — "single release" guard misses the image channel (ADR-0002, docker-publish.yml) | open — fix: decide publish gating for this breaking release (tag-only publish, or state `:main` carries the break first + eager opt-out) |
+| G5 | Major | fresh-reader | Summary "lands alone in phase 01" reads as shipping 01 before 02; Rollout says ship together | open — fix: Summary wording = "its own PR, shipped in one release with 02" |
+| G6 | Major | fresh-reader | `ToolResult`, `call_tool`, `max_content_length` used but not defined | open — fix: add Terms entries |
+| G7 | Major | fresh-reader | Risks bullet says "no re-wrap requirement is stated in D2/phase 01", self-defeating; the requirement IS in R6/phase 01/notes | open — fix: reword to point at R6/phase 01 |
+| G8 | Major | fresh-reader | Field inventory lives in `notes.md`, not plan.md, so plan-only readers can't verify R1 | contested: writing.md puts mechanics in `notes.md` and R1 links `notes.md#fields`; codebase-fit r2 verified every field against real service output. Plan stays human-sized by design |
+| G9 | Nit | codebase-fit | `TextContent` snippet is positional; must be `TextContent(text=...)` | open — fix snippet in D2/notes |
+| G10 | Nit | codebase-fit | notes D2 attributes unwrapping to the `x-fastmcp-wrap-result` branch; a returned `ToolResult` is passed through before that branch | open — fix notes wording (mechanism = passthrough) |
+| G11 | Nit | codebase-fit | `jsonschema` used in the phase-03 compliance test but not in `pyproject` deps | open — fix: add `jsonschema` to the `dev` group |
+| G12 | Nit | codebase-fit | Phase 01 task 1.1 checks `/health` in stdio; `/health` is HTTP-only | open — fix: check `/health` in http mode / via `test_server.py` |
+| G13 | Nit | zoom-out | Boundary models + builder have no module; `models.py` should stay wire-free | open — fix: place in `features/web_search/schemas.py` |
+| G14 | Nit | zoom-out | Error envelope hand-repeated; factor an `error_envelope()` helper | open — fix: helper in phase 02 |
+| G15 | Nit | zoom-out | R1 "every field it can return" is false for the error shape (success schema only) | open — fix: R1/phase-03 = "every success field"; error shape documented separately |
+| N7 | Nit | zoom-out | Dual full-content payload | accepted (unchanged): mandated by issue; Risks note covers cost |
+
+Outcome: `design_review` stays `changes-requested` (round 2, the final round). G1–G7 (Majors) and the Nits
+are refinements within the approved intent; the one genuine external decision is **G4** (how the breaking
+discovery default reaches the auto-published `main`/`latest` image). Per the skill, a review does not pass
+with Majors open — apply the fixes (or accept/waive) then approve.
