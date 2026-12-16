@@ -6,7 +6,7 @@ branch: feat/26-typed-structured-output
 base: c55d475dadf36ca6453619c139f8c6cec6bff22b
 delivers: [R1, R2, R3, R4, R5, R8]
 design_review: { status: passed, rounds: 2, last: 2026-12-16 }
-impl_review: { status: none, rounds: 0, last: null }
+impl_review: { status: passed, rounds: 2, last: 2026-12-16 }
 approved: 2026-12-16
 ---
 

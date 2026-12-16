@@ -123,3 +123,12 @@ Full suite green at the reviewed commit. The three lenses converged on one Block
 
 Round 1: 1 Blocker + 5 Majors + 10 Nits. All Blocker/Major and N1–N5 fixed with exposing tests
 (228 passed, `ruff`/`mypy` clean). N6–N10 accepted with reason. Round-2 confirmation review pending.
+
+## 2026-12-16 · impl-review · phase 02 · round 2 · passed
+
+Fix commit `3203f52`; full phase-02 diff `c55d475..3203f52`. Fresh confirmation reviewer
+(`impl-review-02-round2-confirmation.md`): **B1 and M1–M5 all RESOLVED**, each backed by an exposing
+test that fails without the fix; no new Blocker/Major; R3 byte-for-byte, fusion ranking and wire fields
+unregressed; suite 228 passed, mypy/ruff clean. One new low Nit (multi-engine date-merge priority sourced
+from `best`, mirroring the existing `best`-sourced fields) accepted. `impl_review` set `passed`; phase 02 →
+`impl-reviewed`.
