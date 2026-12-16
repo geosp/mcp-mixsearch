@@ -48,9 +48,10 @@ def _default_server_config() -> BaseServerConfig:
 
     Service Kit v0.4.0 defaults discovery to dynamic; issue #26 ships the dynamic default in the
     phase-02 release that also adds structured output, so `:main` keeps today's eager catalog until
-    then. An explicit MCP_TOOL_DISCOVERY environment variable still wins.
+    then. An explicit MCP_TOOL_DISCOVERY environment variable still wins (unset or empty falls back to
+    eager).
     """
-    if os.environ.get("MCP_TOOL_DISCOVERY") is None:
+    if not os.environ.get("MCP_TOOL_DISCOVERY"):
         return BaseServerConfig(tool_discovery="eager")
     return BaseServerConfig()
 

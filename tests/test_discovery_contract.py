@@ -5,6 +5,7 @@ transform the kit installs is exercised. The tools still return Markdown in this
 typed ``structuredContent``.
 """
 
+import pytest
 from fastmcp import Client
 from starlette.testclient import TestClient
 
@@ -67,12 +68,42 @@ async def test_dynamic_mode_hides_catalog_behind_search_and_call():
     async with Client(_make_app("dynamic")) as client:
         names = {t.name for t in await client.list_tools()}
     assert "search_tools" in names and "call_tool" in names
-    # The three service tools are not advertised directly in dynamic mode.
-    assert "full_web_search" not in names
+    # No service tool is advertised directly in dynamic mode.
+    assert not names & {
+        "full_web_search",
+        "get_web_search_summaries",
+        "get_single_web_page_content",
+    }
 
 
-def test_default_shipped_discovery_is_eager_for_this_release():
+def test_default_shipped_discovery_is_eager_for_this_release(
+    monkeypatch: pytest.MonkeyPatch,
+):
     # Issue #26 keeps eager as the shipped default until phase 02 ships the structured benefit.
+    monkeypatch.delenv("MCP_TOOL_DISCOVERY", raising=False)
+    assert AppConfig().server.tool_discovery == "eager"
+
+
+async def test_default_shipped_server_advertises_eager_catalog(monkeypatch: pytest.MonkeyPatch):
+    # The promised scope: a default-initialized server lists all three tools directly.
+    monkeypatch.delenv("MCP_TOOL_DISCOVERY", raising=False)
+    config = AppConfig()
+    mcp = server.MixSearchServer(config.server, server.MixSearchService(config)).create_mcp_app()
+    async with Client(mcp) as client:
+        names = {t.name for t in await client.list_tools()}
+    assert {"full_web_search", "get_web_search_summaries", "get_single_web_page_content"} <= names
+
+
+@pytest.mark.parametrize("value", ["dynamic", "eager"])
+def test_discovery_env_optout_wins(monkeypatch: pytest.MonkeyPatch, value: str):
+    # MCP_TOOL_DISCOVERY is the public opt-out and the plan's only named rollback: it must win.
+    monkeypatch.setenv("MCP_TOOL_DISCOVERY", value)
+    assert AppConfig().server.tool_discovery == value
+
+
+def test_empty_discovery_env_falls_back_to_eager(monkeypatch: pytest.MonkeyPatch):
+    # A blank MCP_TOOL_DISCOVERY (a cleared compose/.env line) must not crash the server.
+    monkeypatch.setenv("MCP_TOOL_DISCOVERY", "")
     assert AppConfig().server.tool_discovery == "eager"
 
 
