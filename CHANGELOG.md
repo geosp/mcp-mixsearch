@@ -7,6 +7,8 @@ that changes behavior, configuration or tool output.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-16
+
 ### Added
 
 - All three web-search tools (`full_web_search`, `get_web_search_summaries`,

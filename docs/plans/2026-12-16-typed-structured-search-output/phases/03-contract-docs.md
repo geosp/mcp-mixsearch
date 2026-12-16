@@ -22,7 +22,7 @@ migration notes for `mx-knowledge#9` to pin.
 
 ### 1. Prove the contract programmatically
 
-- [ ] 1.1 Add a protocol-level compliance test adapted from the kit's `examples/contract_client.py`: detect
+- [x] 1.1 Add a protocol-level compliance test adapted from the kit's `examples/contract_client.py`: detect
       mode, find each tool by exact name, invoke (direct or proxied), branch on `isError` then
       `structured_content.error.code`, and `jsonschema.validate` the success payload — across eager and dynamic
       modes and stdio and Streamable HTTP — asserting the proxied object result is unwrapped and equals the
@@ -32,7 +32,7 @@ migration notes for `mx-knowledge#9` to pin.
 
 ### 2. Document the contract
 
-- [ ] 2.1 Document each tool's success-schema fields (semantics, optionality, `published_date` vs
+- [x] 2.1 Document each tool's success-schema fields (semantics, optionality, `published_date` vs
       `retrieved_at`, `fetch_status`/`error`, `engines`) and, separately, the error envelope and its codes
       (`url_not_allowed`, `search_failed`, `internal_error`, and the kit's `output_validation_failed`), plus
       text/structured compatibility, with one example success response and one example error response per tool.
@@ -40,10 +40,10 @@ migration notes for `mx-knowledge#9` to pin.
 
 ### 3. Release for downstream pinning
 
-- [ ] 3.1 Record the pinned kit version and provider contract compatibility/versioning in `docs/`, and write
+- [x] 3.1 Record the pinned kit version and provider contract compatibility/versioning in `docs/`, and write
       migration notes (discovery default, new structured fields, error shape) for `geosp/mx-knowledge#9`. (R7)
       Verify: a reader can see which kit release pairs with this provider and what changed.
-- [ ] 3.2 Bump the version in `pyproject.toml` and date the `CHANGELOG.md` `Unreleased` section (its entries
+- [x] 3.2 Bump the version in `pyproject.toml` and date the `CHANGELOG.md` `Unreleased` section (its entries
       were added in phases 01 and 02) so the owner can push the provider tag; leave tagging to the owner. (R7)
       Verify: `AGENTS.md` checks pass and the changelog names the structured-output feature and the breaking
       discovery default.
