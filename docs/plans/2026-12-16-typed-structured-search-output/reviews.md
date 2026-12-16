@@ -132,3 +132,22 @@ test that fails without the fix; no new Blocker/Major; R3 byte-for-byte, fusion 
 unregressed; suite 228 passed, mypy/ruff clean. One new low Nit (multi-engine date-merge priority sourced
 from `best`, mirroring the existing `best`-sourced fields) accepted. `impl_review` set `passed`; phase 02 →
 `impl-reviewed`.
+
+## 2026-12-16 · impl-review · phase 03 · round 1 · passed
+
+Diff base `59adc43..aab4bac`. Fresh three-lens reviewer (`impl-review-03-all.md`). **0 Blockers, 0
+Majors, 5 Nits**; R6 delivered (real stdio subprocess + real uvicorn Streamable-HTTP, both modes,
+`jsonschema.validate`, `isError`→`error.code`, unwrapped proxied==direct, no content parsing) and R7
+delivered (pinned kit `v0.4.0`, compatibility/migration doc, dated 2.0.0 the owner can tag). Suite
+240 passed, mypy/ruff clean.
+
+| ID | Sev | Lens | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| C-1 | Nit | contract | test branches on configured label, not detected-from-wire mode | fixed: `_is_direct` detects from live `list_tools`, branch driven by detection |
+| C-2 | Nit | contract | doc-example test catches dropped/required + wrong-type drift, not extra/renamed fields | accepted: advertised-schema check in the protocol test is the stronger guarantee; `extra=forbid` optional |
+| F-6 | Nit | failure | `_free_port` release→bind race; sync readiness poll blocks loop | accepted: loopback ephemeral ports, 15s deadline; low CI risk |
+| S-3 | Nit | scope | inline full_web_search doc example showed `total_results: 2` with one item | fixed: inline example now `total_results: 1` (two-item case lives in the validated JSON) |
+| S-4 | Nit | scope | changelog compare links stale after dating 2.0.0 | fixed: added `[2.0.0]` compare link, repointed `[Unreleased]` to `v2.0.0...HEAD` |
+
+Nits C-1/S-3/S-4 fixed and re-verified (12 protocol+doc tests pass); C-2/F-6 accepted with reason.
+`impl_review` set `passed`; phase 03 → `impl-reviewed`.

@@ -84,5 +84,6 @@ The version in `pyproject.toml` before the first tagged release. It was never ta
   JavaScript.
 - Only public http(s) URLs are fetched.
 
-[Unreleased]: https://github.com/geosp/mcp-mixsearch/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/geosp/mcp-mixsearch/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/geosp/mcp-mixsearch/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/geosp/mcp-mixsearch/releases/tag/v1.1.0

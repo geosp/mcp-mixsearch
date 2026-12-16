@@ -1,12 +1,12 @@
 ---
 phase: 3
 title: Contract docs and protocol-level compliance
-status: approved
-branch: null
-base: null
+status: in-progress
+branch: feat/26-typed-structured-output
+base: 59adc43
 delivers: [R6, R7]
 design_review: { status: passed, rounds: 2, last: 2026-12-16 }
-impl_review: { status: none, rounds: 0, last: null }
+impl_review: { status: passed, rounds: 1, last: 2026-12-16 }
 approved: 2026-12-16
 ---
 

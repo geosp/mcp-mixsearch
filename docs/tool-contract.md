@@ -57,7 +57,7 @@ Success example:
       "error": null
     }
   ],
-  "total_results": 2,
+  "total_results": 1,
   "status": "success"
 }
 ```

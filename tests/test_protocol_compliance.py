@@ -93,17 +93,22 @@ async def _clients(transport: str) -> AsyncIterator:
         time.sleep(0.2)
 
 
-async def _advertised_schema(client: Client, mode: str, name: str) -> dict:
-    """Find the tool's advertised outputSchema by exact name, per mode."""
-    if mode == "eager":
+async def _is_direct(client: Client) -> bool:
+    """Detect the server's discovery mode from the live catalog (not from test config)."""
+    return "full_web_search" in {t.name for t in await client.list_tools()}
+
+
+async def _advertised_schema(client: Client, name: str) -> dict:
+    """Find the tool's advertised outputSchema by exact name, per detected mode."""
+    if await _is_direct(client):
         return {t.name: t for t in await client.list_tools()}[name].output_schema
     found = await client.call_tool("search_tools", {"query": name})
     entry = next(e for e in found.structured_content["result"] if e["name"] == name)
     return entry["outputSchema"]
 
 
-async def _invoke(client: Client, mode: str, name: str, args: dict):
-    if mode == "eager":
+async def _invoke(client: Client, name: str, args: dict):
+    if await _is_direct(client):
         return await client.call_tool(name, args, raise_on_error=False)
     return await client.call_tool(
         "call_tool", {"name": name, "arguments": args}, raise_on_error=False
@@ -113,13 +118,13 @@ async def _invoke(client: Client, mode: str, name: str, args: dict):
 @pytest.mark.parametrize("transport", ["stdio", "http"])
 async def test_success_payloads_validate_against_advertised_schema(transport: str):
     async with _clients(transport) as client:
-        for mode in ("eager", "dynamic"):
-            async with client(mode) as c:
+        for server_mode in ("eager", "dynamic"):
+            async with client(server_mode) as c:
                 for name, args in SUCCESS_ARGS.items():
-                    schema = await _advertised_schema(c, mode, name)
+                    schema = await _advertised_schema(c, name)
                     assert schema is not None and schema.get("type") == "object"
-                    result = await _invoke(c, mode, name, args)
-                    assert not result.is_error, (mode, transport, name, result)
+                    result = await _invoke(c, name, args)
+                    assert not result.is_error, (server_mode, transport, name, result)
                     jsonschema.validate(result.structured_content, schema)
                     assert "result" not in result.structured_content  # never re-wrapped
 
@@ -128,9 +133,9 @@ async def test_success_payloads_validate_against_advertised_schema(transport: st
 async def test_tool_failure_carries_branchable_error_code(transport: str):
     name = "get_single_web_page_content"
     async with _clients(transport) as client:
-        for mode in ("eager", "dynamic"):
-            async with client(mode) as c:
-                result = await _invoke(c, mode, name, ERROR_ARGS[name])
+        for server_mode in ("eager", "dynamic"):
+            async with client(server_mode) as c:
+                result = await _invoke(c, name, ERROR_ARGS[name])
                 assert result.is_error  # branch on isError first
                 code = result.structured_content["error"][
                     "code"
@@ -143,9 +148,9 @@ async def test_proxied_result_equals_direct_and_is_unwrapped(transport: str):
     name = "full_web_search"
     async with _clients(transport) as client:
         async with client("eager") as eager:
-            direct = await _invoke(eager, "eager", name, SUCCESS_ARGS[name])
+            direct = await _invoke(eager, name, SUCCESS_ARGS[name])
         async with client("dynamic") as dynamic:
-            proxied = await _invoke(dynamic, "dynamic", name, SUCCESS_ARGS[name])
+            proxied = await _invoke(dynamic, name, SUCCESS_ARGS[name])
     assert not direct.is_error and not proxied.is_error
     assert _strip_clock(proxied.structured_content) == _strip_clock(direct.structured_content)
     assert "result" not in proxied.structured_content
