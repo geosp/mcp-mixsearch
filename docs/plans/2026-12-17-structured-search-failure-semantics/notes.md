@@ -13,7 +13,7 @@ source return `[]`, which is indistinguishable from a successful no-match search
 | `DuckDuckGoHtmlEngine` | `web` |
 | `BraveBrowserEngine` | `web` |
 
-A test engine without the attribute supports every source. `_run_engine` returns an internal
+A test engine without the attribute supports every source. The real engines' own `search` guards derive from `supported_sources` so the capability is declared once. `_run_engine` returns an internal
 `EngineOutcome(engine, role, status, result_count)` plus the raw result list. Statuses are:
 `success` (non-empty results), `empty` (completed with no results), `error` (raised), `timeout`
 (`TimeoutError`), `unsupported` (capability check before calling).
@@ -35,6 +35,12 @@ Status classification after fusion and optional fallback:
 `unsupported` outcomes are preserved in the wire list but never count as applicable success or
 failure. A partial response with zero fused results is still `partial` because an applicable engine
 failed; consumers distinguish it from the legitimate `empty` state through `status` and outcomes.
+An engine that returns only rows with missing/blank URLs reports `success` with `result_count > 0`
+(raw rows), while fusion drops those rows and the response can be `empty`; `result_count` stays the
+raw engine count, and this case is documented rather than fabricated into a failure. Timeout is
+observational: `asyncio.wait_for` cancels awaiting the DDGS worker thread (`asyncio.to_thread`) but
+cannot stop the underlying thread; overlapping/retried searches can accumulate blocked worker work.
+This pre-existing limitation is recorded, not changed here.
 
 ## D2 · Wire shape
 
@@ -45,8 +51,9 @@ failed; consumers distinguish it from the legitimate `empty` state through `stat
 ```
 
 `role` is `primary` or `fallback`. No exception text is carried in `engine_outcomes`; the per-result
-extraction `error` field preserves the extraction error text as required by R4. `SearchResponse` and
-`SummaryResponse` add required `engine_outcomes` and constrain `status` to
+extraction `error` field is the one place exception-derived text is exposed, intentionally per R4.
+`SearchResponse` and `SummaryResponse` are required-schema models: `fetch_status` is required on each
+full-search item, `engine_outcomes` is required, and `status` is constrained to
 `success | partial | empty`. `search_failed` error details carry:
 
 ```json
@@ -70,8 +77,7 @@ Boundary validation for `SearchResultItem.fetch_status`:
 | `empty` | both null | 0 | null |
 | `error` | both null | 0 | non-null |
 
-The internal dataclass default becomes `not_requested`. `_extract_content_concurrent` sets
-`success` for non-blank extracted text, `empty` for blank text, and `error` with the actual exception
+The internal dataclass default becomes `not_requested`, and the boundary builder normalizes a missing internal `fetch_status` to `not_requested` before emitting the required schema field. `_extract_content_concurrent` sets `success` for non-blank extracted text, `empty` for blank text, and `error` with the actual exception
 message (falling back to the exception class name if empty) for a raised exception. Empty strings
 from legacy/partial payloads map to null in the boundary builder. The pydantic validator is the
 single construction guard; a malformed row fails model construction and is reported as
@@ -90,10 +96,11 @@ scheme, host, or generic no-host message, with underlying resolver `OSError` tex
 Framework-level failures are left to Service Kit v0.4.1's outermost `ErrorNormalizationMiddleware`
 (argument validation, unknown tool, authorization, raised `ToolError`, uncaught exceptions). Provider
 error results pass through unchanged. The current raw log sites (`_run_engine` logging `{e!r}`,
-extraction logging `{e}`, tool `logger.exception`) are changed to record tool/engine name, code and
-exception class chain only, so secrets in exception messages do not enter provider logs; existing
-tests asserting raw message text are updated. (FastMCP's own server-side traceback logging remains a
-separate kit-documented limit.)
+`extraction.py` logging `{e}`, tool `logger.exception`) are changed to record tool/engine name, code
+and exception class chain only, so secrets in exception messages do not enter provider logs; existing
+tests asserting raw message text are updated. `url_safety.py` also stops echoing the full URL in the
+no-host error and drops underlying resolver `OSError` text from the DNS-resolution message. (FastMCP's
+own server-side traceback logging remains a separate kit-documented limit.)
 
 ## D6 · Protocol fixture mechanics
 
@@ -102,8 +109,9 @@ shuts down with `time.sleep(0.2)`. Replace with:
 
 1. Create and bind one `AF_INET`/`SOCK_STREAM` socket per server on `127.0.0.1:0`, keep it open and
    pass it via `uvicorn.Server.run(sockets=[sock])` (verified available in installed uvicorn 0.54.0).
-2. Run each server in a named daemon thread; record any startup/runtime exception in a shared list
-   and wait for `server.started` with an async deadline (no fixed startup sleep).
+2. Run each server in a named daemon thread; catch `BaseException`/`SystemExit` (uvicorn exits with
+   `SystemExit` on lifespan/bind startup failures), record it in a shared list, and wait for
+   `server.started` or thread death with an async deadline (no fixed startup sleep).
 3. On any startup failure, set `should_exit` on all started servers, join threads with a bounded
    timeout, close all sockets and raise a descriptive error.
 4. Tear down in `finally`: set `should_exit`, join threads, close sockets; daemon threads cannot keep
@@ -115,9 +123,12 @@ controlled primary engines, a controlled fallback engine, mock HTTP client and f
 controlled extractor wrapper is assigned to `service.extractor` after construction (no constructor
 change) and delegates normal extraction to the real `ContentExtractor`, with specific URLs forcing
 internal/empty/error cases. Query strings select scenarios (`q`, `empty`, `partial`, `fail`,
-`fallback`, `blocked`); URLs select single-page error/scenario paths. Real `WebSearchService`
-projects the response, the real extraction path handles extraction states, and tool/kit layers
-supply the wire contract.
+`fallback`, `blocked`, `malformed`); `malformed` makes a controlled engine return a row with an
+invalid `fetch_status` so boundary-model construction raises and the tool returns safe
+`internal_error`. URLs select single-page error/scenario paths (`https://boom.example/` makes the
+controlled extractor raise, yielding `internal_error`; `file://` yields `url_not_allowed`). Real
+`WebSearchService` projects the response, the real extraction path handles extraction states, and
+tool/kit layers supply the wire contract.
 
 ## Baseline reproduction evidence (2026-12-17, before changes)
 
