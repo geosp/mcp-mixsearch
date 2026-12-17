@@ -258,3 +258,16 @@ def test_kit_app_installs_error_normalization_outermost():
     middleware = _make_app("eager").middleware
     assert isinstance(middleware[0], ErrorNormalizationMiddleware)
     assert isinstance(middleware[-1], OutputValidationMiddleware)
+
+
+def test_installed_service_kit_version_and_dynamic_middleware_order():
+    import importlib.metadata
+
+    from mcp_service_kit.errors import ErrorNormalizationMiddleware
+    from mcp_service_kit.validation import OutputValidationMiddleware
+
+    assert importlib.metadata.version("mcp-service-kit") == "0.4.1"
+    for mode in ("eager", "dynamic"):
+        middleware = _make_app(mode).middleware
+        assert isinstance(middleware[0], ErrorNormalizationMiddleware)
+        assert isinstance(middleware[-1], OutputValidationMiddleware)

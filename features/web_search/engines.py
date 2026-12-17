@@ -119,7 +119,7 @@ class DdgsEngine:
     async def search(self, query: str, filters: SearchFilters) -> List[SearchResult]:
         method = "text" if filters.source == "web" else filters.source
         kwargs = filters.ddgs_kwargs(self._backend)
-        logger.info(f"DDGS {method} search: {kwargs}")
+        logger.info("DDGS %s search requested", method)
 
         def run() -> List[Dict[str, Any]]:
             return list(getattr(self._ddgs_factory(), method)(query, **kwargs))
@@ -166,7 +166,7 @@ class BraveBrowserEngine:
             return []  # The results page only lists web results
 
         url = f"{self.SEARCH_URL}?{urlencode({'q': query, 'spellcheck': '1', **filters.brave_web_params()})}"
-        logger.info(f"Browser-based Brave search URL: {url}")
+        logger.info("Browser-based Brave search requested")
 
         async with self._browser.page() as page:
             await page.goto(url, wait_until="domcontentloaded")

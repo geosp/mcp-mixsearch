@@ -131,3 +131,16 @@ async def test_browser_route_handler(guard, url, outcome):
     route = FakeRoute(url)
     await guard.route_handler(route)
     assert route.outcome == outcome
+
+
+async def test_blocked_browser_route_log_redacts_url_and_exception_message(caplog):
+    import logging
+
+    guard = URLGuard(resolver=make_resolver({"intranet.internal": ["10.0.0.5"]}))
+    route = FakeRoute("https://intranet.internal/reset?token=SECRET-VALUE")
+    caplog.set_level(logging.WARNING)
+    await guard.route_handler(route)
+    assert route.outcome == "aborted"
+    assert "Blocked browser request: exception=UnsafeURLError" in caplog.text
+    assert "SECRET-VALUE" not in caplog.text
+    assert "not a public address" not in caplog.text

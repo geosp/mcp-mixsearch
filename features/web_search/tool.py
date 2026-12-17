@@ -17,6 +17,7 @@ from mcp_service_kit.utils import inject_docstring, load_instruction
 from .filters import SearchFilters
 from .models import SearchExecutionError, exception_class_chain
 from .schemas import (
+    EngineOutcomeItem,
     PageContent,
     SearchResponse,
     SummaryResponse,
@@ -62,7 +63,10 @@ def _internal_error(tool_name: str) -> ToolResult:
 def _search_failure_details(exc: SearchExecutionError) -> Dict[str, Any]:
     return {
         "reason": exc.reason,
-        "engine_outcomes": [outcome.to_dict() for outcome in exc.outcomes],
+        "engine_outcomes": [
+            EngineOutcomeItem.model_validate(outcome.to_dict()).model_dump(mode="json")
+            for outcome in exc.outcomes
+        ],
     }
 
 
@@ -92,7 +96,12 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
         filters = SearchFilters.from_tool_args(
             limit, top_n, recency_days, source, language, country
         )
-        logger.info(f"MCP tool full_web_search: query='{query}', {filters}")
+        logger.info(
+            "MCP tool full_web_search: query_chars=%d source=%s limit=%d",
+            len(query),
+            filters.source,
+            filters.limit,
+        )
 
         try:
             result = await web_search_service.search_and_extract(
@@ -152,7 +161,12 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
         filters = SearchFilters.from_tool_args(
             limit, top_n, recency_days, source, language, country
         )
-        logger.info(f"MCP tool get_web_search_summaries: query='{query}', {filters}")
+        logger.info(
+            "MCP tool get_web_search_summaries: query_chars=%d source=%s limit=%d",
+            len(query),
+            filters.source,
+            filters.limit,
+        )
 
         try:
             result = await web_search_service.search_summaries(query=query, filters=filters)
@@ -191,7 +205,7 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
         url: str, max_content_length: Optional[int] = None
     ) -> ToolResult:
         """Extract content from a single webpage"""
-        logger.info(f"MCP tool get_single_web_page_content: url='{url}'")
+        logger.info("MCP tool get_single_web_page_content: url_chars=%d", len(url))
 
         try:
             content = await web_search_service.extract_single_page(

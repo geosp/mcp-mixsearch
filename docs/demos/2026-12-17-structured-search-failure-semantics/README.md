@@ -38,7 +38,7 @@ queries (`q`, `empty`, `partial`, `fail`, `extract_empty`, `blocked`, `malformed
 - All provider log lines contained only names/codes/exception class names (e.g.
   `Search engine Flaky failed: RuntimeError`) — no exception messages or secrets.
 
-Automated verification at the same commit: `uv run pytest -q` → **284 passed, 2 skipped, 4 deselected**
+Automated verification at the same commit: `uv run pytest -q` → **298 passed, 2 skipped, 4 deselected**
 (including protocol compliance over stdio and Streamable HTTP in eager/dynamic modes, the startup
 failure cleanup test, and real-service tests for all engine/fallback/extraction states);
 `ruff check`, `ruff format --check`, `mypy`, and `sync_agents.py --check` pass.

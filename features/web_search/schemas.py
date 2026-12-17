@@ -6,7 +6,7 @@ alongside the unchanged human Markdown via a ``ToolResult``. They are deliberate
 transport-agnostic ``SearchResult`` dataclass in ``models.py``.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
@@ -83,6 +83,17 @@ class SearchResultItem(BaseModel):
         return self
 
 
+def _validate_search_status(
+    status: SearchStatus, results: Sequence[Any], total_results: int
+) -> None:
+    if total_results != len(results):
+        raise ValueError("total_results must equal len(results)")
+    if status == "empty" and results:
+        raise ValueError("status 'empty' requires no results")
+    if status == "success" and not results:
+        raise ValueError("status 'success' requires at least one result")
+
+
 class SearchResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -94,12 +105,7 @@ class SearchResponse(BaseModel):
 
     @model_validator(mode="after")
     def _consistent_status(self) -> "SearchResponse":
-        if self.total_results != len(self.results):
-            raise ValueError("total_results must equal len(results)")
-        if self.status == "empty" and self.results:
-            raise ValueError("status 'empty' requires no results")
-        if self.status == "success" and not self.results:
-            raise ValueError("status 'success' requires at least one result")
+        _validate_search_status(self.status, self.results, self.total_results)
         return self
 
 
@@ -125,12 +131,7 @@ class SummaryResponse(BaseModel):
 
     @model_validator(mode="after")
     def _consistent_status(self) -> "SummaryResponse":
-        if self.total_results != len(self.results):
-            raise ValueError("total_results must equal len(results)")
-        if self.status == "empty" and self.results:
-            raise ValueError("status 'empty' requires no results")
-        if self.status == "success" and not self.results:
-            raise ValueError("status 'success' requires at least one result")
+        _validate_search_status(self.status, self.results, self.total_results)
         return self
 
 

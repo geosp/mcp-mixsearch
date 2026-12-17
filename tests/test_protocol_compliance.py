@@ -44,21 +44,25 @@ class _HTTPHandle:
 
 def _start_http_server(name: str, app) -> _HTTPHandle:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", 0))
-    sock.listen(128)
-    config = uvicorn.Config(app, log_level="warning", access_log=False)
-    server = uvicorn.Server(config)
-    errors: List[BaseException] = []
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(128)
+        config = uvicorn.Config(app, log_level="warning", access_log=False)
+        server = uvicorn.Server(config)
+        errors: List[BaseException] = []
 
-    def run() -> None:
-        try:
-            server.run(sockets=[sock])
-        except BaseException as exc:  # SystemExit is how uvicorn reports startup failure
-            errors.append(exc)
+        def run() -> None:
+            try:
+                server.run(sockets=[sock])
+            except BaseException as exc:  # SystemExit reports uvicorn startup failure
+                errors.append(exc)
 
-    thread = threading.Thread(target=run, name=f"uvicorn-{name}", daemon=True)
-    thread.start()
+        thread = threading.Thread(target=run, name=f"uvicorn-{name}", daemon=True)
+        thread.start()
+    except BaseException:
+        sock.close()
+        raise
     return _HTTPHandle(name=name, server=server, sock=sock, thread=thread, errors=errors)
 
 
@@ -69,36 +73,33 @@ async def _wait_started(handle: _HTTPHandle, timeout: float = 15.0) -> None:
         if handle.errors:
             raise RuntimeError(f"{handle.name} server failed to start") from handle.errors[0]
         if not handle.thread.is_alive():
+            if handle.errors:
+                raise RuntimeError(f"{handle.name} server failed to start") from handle.errors[0]
             raise RuntimeError(f"{handle.name} server thread exited before starting")
         if loop.time() >= deadline:
             raise RuntimeError(f"{handle.name} HTTP server did not start within {timeout}s")
         await asyncio.sleep(0.02)
 
 
-async def _stop_http_handles(handles: List[_HTTPHandle]) -> None:
+async def _stop_http_handles(handles: List[_HTTPHandle], join_timeout: float = 10.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + join_timeout
     for handle in handles:
         handle.server.should_exit = True
     alive: List[str] = []
-    for handle in handles:
-        if handle.thread.is_alive():
-            await asyncio.to_thread(handle.thread.join, 10)
-        if handle.thread.is_alive():
-            alive.append(handle.name)
-            handle.sock.close()
-        else:
+    try:
+        for handle in handles:
+            if handle.thread.is_alive():
+                remaining = max(0.0, deadline - loop.time())
+                if remaining > 0:
+                    await asyncio.to_thread(handle.thread.join, remaining)
+            if handle.thread.is_alive():
+                alive.append(handle.name)
+    finally:
+        for handle in handles:
             handle.sock.close()
     if alive:
         raise RuntimeError(f"HTTP servers did not stop cleanly: {', '.join(alive)}")
-
-
-@asynccontextmanager
-async def _http_server(name: str, app) -> AsyncIterator[_HTTPHandle]:
-    handle = _start_http_server(name, app)
-    try:
-        await _wait_started(handle)
-        yield handle
-    finally:
-        await _stop_http_handles([handle])
 
 
 @asynccontextmanager
@@ -185,6 +186,19 @@ async def test_search_state_payloads_validate_against_advertised_schema(transpor
         ("get_web_search_summaries", {"query": "partial", "limit": 1}, "partial", 1),
         (
             "full_web_search",
+            {"query": "partial_zero", "limit": 1, "include_content": False},
+            "partial",
+            0,
+        ),
+        ("get_web_search_summaries", {"query": "partial_zero", "limit": 1}, "partial", 0),
+        (
+            "full_web_search",
+            {"query": "fallback", "limit": 1, "include_content": False},
+            "partial",
+            1,
+        ),
+        (
+            "full_web_search",
             {"query": "fallback_fail", "limit": 2, "include_content": False},
             "partial",
             1,
@@ -208,6 +222,12 @@ async def test_search_state_payloads_validate_against_advertised_schema(transpor
                     assert payload["status"] == expected_status
                     assert len(payload["results"]) == expected_count
                     assert payload["engine_outcomes"]
+                    if args["query"] == "partial_zero":
+                        assert any(o["status"] == "error" for o in payload["engine_outcomes"])
+                        assert any(o["status"] == "empty" for o in payload["engine_outcomes"])
+                    if args["query"] == "fallback":
+                        assert payload["engine_outcomes"][-1]["role"] == "fallback"
+                        assert payload["engine_outcomes"][-1]["status"] == "success"
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])
@@ -274,6 +294,11 @@ async def test_search_failures_are_search_failed(transport: str):
                         {"query": "q", "limit": 1, "source": "videos"},
                         "no_applicable_engine",
                     ),
+                    (
+                        "get_web_search_summaries",
+                        {"query": "q", "limit": 1, "source": "videos"},
+                        "no_applicable_engine",
+                    ),
                 ]:
                     result = await _invoke(c, name, args)
                     assert result.is_error
@@ -307,13 +332,21 @@ async def test_internal_errors_are_safe(transport: str):
                 for name, args in [
                     ("full_web_search", {"query": "malformed", "limit": 1}),
                     ("get_web_search_summaries", {"query": "malformed", "limit": 1}),
+                    ("full_web_search", {"query": "service_crash", "limit": 1}),
+                    ("get_web_search_summaries", {"query": "service_crash", "limit": 1}),
                     ("get_single_web_page_content", {"url": "https://boom.example"}),
                 ]:
                     result = await _invoke(c, name, args)
                     assert result.is_error
                     assert result.structured_content["error"]["code"] == "internal_error"
                     text = result.content[0].text + str(result.structured_content)
-                    for forbidden in ("secret", "ValidationError", "published_date", "Traceback"):
+                    for forbidden in (
+                        "secret",
+                        "ValidationError",
+                        "AttributeError",
+                        "published_date",
+                        "Traceback",
+                    ):
                         assert forbidden not in text
 
 
@@ -325,9 +358,12 @@ async def test_framework_errors_have_structured_codes(transport: str):
                 invalid = await _invoke(c, "full_web_search", {"limit": 1})
                 assert invalid.is_error
                 assert invalid.structured_content["error"]["code"] == "invalid_arguments"
+                assert "Traceback" not in str(invalid.structured_content)
+                assert invalid.structured_content["error"]["details"]["tool"] == "full_web_search"
                 unknown = await _invoke(c, "no_such_tool", {})
                 assert unknown.is_error
                 assert unknown.structured_content["error"]["code"] == "unknown_tool"
+                assert unknown.structured_content["error"]["message"] == "Unknown tool"
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])
@@ -360,3 +396,42 @@ async def test_http_startup_failure_propagates_and_cleans_up():
         await _stop_http_handles([handle])
     assert handle.sock.fileno() == -1
     assert not handle.thread.is_alive()
+
+
+def test_http_start_setup_failure_closes_socket(monkeypatch: pytest.MonkeyPatch):
+    import socket as socket_module
+
+    created = []
+    real_socket = socket_module.socket
+
+    def tracking_socket(*args, **kwargs):
+        sock = real_socket(*args, **kwargs)
+        created.append(sock)
+        return sock
+
+    def failing_start(self):
+        raise RuntimeError("start failed")
+
+    monkeypatch.setattr(socket_module, "socket", tracking_socket)
+    monkeypatch.setattr(threading.Thread, "start", failing_start)
+    with pytest.raises(RuntimeError, match="start failed"):
+        _start_http_server("bad", lambda scope, receive, send: None)
+    assert created and created[0].fileno() == -1
+
+
+async def test_stop_http_handles_bounds_hung_daemon_thread_and_closes_socket():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    stop = threading.Event()
+    thread = threading.Thread(target=stop.wait, daemon=True)
+    thread.start()
+    server = type("Server", (), {"should_exit": False})()
+    handle = _HTTPHandle(name="hung", server=server, sock=sock, thread=thread, errors=[])
+    try:
+        with pytest.raises(RuntimeError, match="did not stop cleanly"):
+            await _stop_http_handles([handle], join_timeout=0.05)
+        assert sock.fileno() == -1
+        assert thread.daemon is True
+    finally:
+        stop.set()
+        thread.join(1)

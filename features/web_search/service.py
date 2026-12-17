@@ -25,7 +25,7 @@ from .engines import (
     SearchEngine,
 )
 from .extraction import ContentExtractor
-from .filters import SearchFilters
+from .filters import SOURCES, SearchFilters
 from .fusion import fuse_results
 from .models import (
     EngineOutcome,
@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 HTTP_TIMEOUT_SECONDS = 15.0
 FALLBACK_TIMEOUT_SECONDS = 30.0
 PREVIEW_CHARS = 500
-ALL_SOURCES = frozenset({"web", "news", "images", "videos"})
+ALL_SOURCES = frozenset(SOURCES)
 
 
 def engine_supports_source(engine: SearchEngine, source: str) -> bool:
@@ -119,7 +119,12 @@ class WebSearchService:
         max_content_length: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Full web search with content extraction"""
-        logger.info(f"Searching for: '{query}' with {filters}")
+        logger.info(
+            "full_web_search starting: query_chars=%d source=%s limit=%d",
+            len(query),
+            filters.source,
+            filters.limit,
+        )
 
         results, status, outcomes = await self._multi_engine_search(query, filters)
 
@@ -136,7 +141,12 @@ class WebSearchService:
 
     async def search_summaries(self, query: str, filters: SearchFilters) -> Dict[str, Any]:
         """Lightweight search returning only summaries"""
-        logger.info(f"Searching for summaries: '{query}' with {filters}")
+        logger.info(
+            "summaries starting: query_chars=%d source=%s limit=%d",
+            len(query),
+            filters.source,
+            filters.limit,
+        )
 
         results, status, outcomes = await self._multi_engine_search(query, filters)
 
@@ -165,7 +175,7 @@ class WebSearchService:
         Raises:
             UnsafeURLError: If the URL is not a public http(s) URL
         """
-        logger.info(f"Extracting content from: {url}")
+        logger.info("Extracting single page: url_chars=%d", len(url))
         return await self.extractor.extract(url, max_content_length or self.max_content_length)
 
     async def aclose(self) -> None:
@@ -223,16 +233,17 @@ class WebSearchService:
             raise SearchExecutionError("all_engines_failed", outcomes)
 
         failed = [o for o in applicable if o.status in ("error", "timeout")]
+        results = merged[: filters.limit]
         if failed:
             status: SearchStatus = "partial"
-        elif merged:
+        elif results:
             status = "success"
         else:
             status = "empty"
 
-        if not merged:
+        if not results:
             logger.warning("Search completed with no results (status=%s)", status)
-        return merged[: filters.limit], status, outcomes
+        return results, status, outcomes
 
     @staticmethod
     async def _run_engine(
@@ -291,8 +302,12 @@ class WebSearchService:
                         result.fetch_status = "empty"
                     result.error = None
                 except Exception as exc:
+                    result.full_content = ""
+                    result.content_preview = ""
+                    result.word_count = 0
                     result.fetch_status = "error"
-                    result.error = str(exc) or type(exc).__name__
+                    message = str(exc).strip()
+                    result.error = message or type(exc).__name__
                     logger.warning(
                         "Content extraction failed: exception=%s",
                         exception_class_chain(exc),

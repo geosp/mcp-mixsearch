@@ -55,12 +55,14 @@ class _ProtocolEngine:
                 return [_mcp_result()]
             return []
         if self.kind == "primary":
-            if query in ("fail",):
+            if query in ("fail", "fallback"):
                 raise RuntimeError("secret primary failure detail")
-            if query in ("empty", "fallback"):
+            if query in ("empty", "partial_zero"):
                 return []
             if query == "partial":
                 return [_mcp_result()]
+            if query == "service_crash":
+                return [None]  # type: ignore[list-item]
             if query == "malformed":
                 return [
                     SearchResult(
@@ -81,7 +83,7 @@ class _ProtocolEngine:
         # flaky primary
         if query == "fail":
             raise RuntimeError("secret flaky failure detail")
-        if query == "partial":
+        if query in ("partial", "partial_zero"):
             raise RuntimeError("secret partial failure detail")
         if query in (
             "empty",
@@ -90,6 +92,7 @@ class _ProtocolEngine:
             "malformed",
             "blocked",
             "extract_empty",
+            "partial_zero",
         ):
             return []
         return [_mcp_result()]

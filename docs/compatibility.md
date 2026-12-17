@@ -109,7 +109,7 @@ do not pin the untagged 2.0.0 baseline or rely on 2.0.0 framework errors lacking
 | Code | Producer | Meaning |
 | --- | --- | --- |
 | `search_failed` | Provider | No applicable search engine succeeded (`details.reason`, `details.engine_outcomes`) |
-| `internal_error` | Provider / kit | Unexpected service/formatting/model failure; safe fixed message |
+| `internal_error` | Provider / kit | Provider: unexpected service/formatting/model failure with fixed safe message. Kit: normalized framework internal error (message defined by kit v0.4.1) |
 | `url_not_allowed` | Provider | Single-page URL rejected by the safety URL guard; safe domain reason |
 | `invalid_arguments` | Service Kit | Missing/invalid tool arguments (`details.tool`, `details.errors`) |
 | `unknown_tool` | Service Kit | Unknown tool name (direct or through `call_tool`) |

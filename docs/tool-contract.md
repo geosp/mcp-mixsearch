@@ -99,7 +99,10 @@ Success example:
       "title": "Model Context Protocol",
       "url": "https://modelcontextprotocol.io",
       "description": "An open protocol that standardizes how applications provide context to LLMs.",
-      "engines": ["DDGS"],
+      "engines": [
+        "DDGS",
+        "BraveAPI"
+      ],
       "published_date": "2026-12-01",
       "retrieved_at": "2026-12-17T07:00:00+00:00",
       "full_content": "The Model Context Protocol (MCP) is an open standard ...",
@@ -107,12 +110,38 @@ Success example:
       "word_count": 204,
       "fetch_status": "success",
       "error": null
+    },
+    {
+      "title": "Some unreachable page",
+      "url": "https://slow.example",
+      "description": "Summary from the engine even though extraction failed.",
+      "engines": [
+        "DDGS"
+      ],
+      "published_date": null,
+      "retrieved_at": "2026-12-17T07:00:00+00:00",
+      "full_content": null,
+      "content_preview": null,
+      "word_count": 0,
+      "fetch_status": "error",
+      "error": "timed out after 10s"
     }
   ],
-  "total_results": 1,
+  "total_results": 2,
   "status": "success",
   "engine_outcomes": [
-    {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+    {
+      "engine": "BraveAPI",
+      "role": "primary",
+      "status": "unsupported",
+      "result_count": 0
+    },
+    {
+      "engine": "DDGS",
+      "role": "primary",
+      "status": "success",
+      "result_count": 2
+    }
   ]
 }
 ```
@@ -127,7 +156,9 @@ Partial-success example (one engine failed, one succeeded; results are still usa
       "title": "Model Context Protocol",
       "url": "https://modelcontextprotocol.io",
       "description": "An open protocol for LLM context.",
-      "engines": ["DDGS"],
+      "engines": [
+        "DDGS"
+      ],
       "published_date": "2026-12-01",
       "retrieved_at": "2026-12-17T07:00:00+00:00",
       "full_content": null,
@@ -140,9 +171,24 @@ Partial-success example (one engine failed, one succeeded; results are still usa
   "total_results": 1,
   "status": "partial",
   "engine_outcomes": [
-    {"engine": "BraveAPI", "role": "primary", "status": "timeout", "result_count": 0},
-    {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1},
-    {"engine": "Brave", "role": "fallback", "status": "error", "result_count": 0}
+    {
+      "engine": "BraveAPI",
+      "role": "primary",
+      "status": "timeout",
+      "result_count": 0
+    },
+    {
+      "engine": "DDGS",
+      "role": "primary",
+      "status": "success",
+      "result_count": 1
+    },
+    {
+      "engine": "Brave",
+      "role": "fallback",
+      "status": "error",
+      "result_count": 0
+    }
   ]
 }
 ```
@@ -156,7 +202,24 @@ Legitimate empty example (`status="empty"`, not an error):
   "total_results": 0,
   "status": "empty",
   "engine_outcomes": [
-    {"engine": "DDGS", "role": "primary", "status": "empty", "result_count": 0}
+    {
+      "engine": "BraveAPI",
+      "role": "primary",
+      "status": "empty",
+      "result_count": 0
+    },
+    {
+      "engine": "DDGS",
+      "role": "primary",
+      "status": "empty",
+      "result_count": 0
+    },
+    {
+      "engine": "Brave",
+      "role": "fallback",
+      "status": "empty",
+      "result_count": 0
+    }
   ]
 }
 ```
@@ -175,7 +238,9 @@ semantics as above, and no content-extraction fields.
       "title": "Model Context Protocol",
       "url": "https://modelcontextprotocol.io",
       "description": "An open protocol for LLM context.",
-      "engines": ["DDGS"],
+      "engines": [
+        "DDGS"
+      ],
       "published_date": "2026-12-01",
       "retrieved_at": "2026-12-17T07:00:00+00:00"
     }
@@ -183,7 +248,12 @@ semantics as above, and no content-extraction fields.
   "total_results": 1,
   "status": "success",
   "engine_outcomes": [
-    {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+    {
+      "engine": "DDGS",
+      "role": "primary",
+      "status": "success",
+      "result_count": 1
+    }
   ]
 }
 ```
@@ -196,6 +266,17 @@ semantics as above, and no content-extraction fields.
 | `content` | string | Extracted page text |
 | `word_count` | integer | Whitespace-token count of `content` |
 | `retrieved_at` | string | ISO-8601 UTC fetch time |
+
+Success example:
+
+```json
+{
+  "url": "https://modelcontextprotocol.io",
+  "content": "The Model Context Protocol (MCP) is an open standard ...",
+  "word_count": 204,
+  "retrieved_at": "2026-12-17T07:00:00+00:00"
+}
+```
 
 ## Errors
 
@@ -232,8 +313,24 @@ record tool/engine name, code and exception class names only.
     "details": {
       "reason": "all_engines_failed",
       "engine_outcomes": [
-        {"engine": "BraveAPI", "role": "primary", "status": "error", "result_count": 0},
-        {"engine": "DDGS", "role": "primary", "status": "timeout", "result_count": 0}
+        {
+          "engine": "BraveAPI",
+          "role": "primary",
+          "status": "error",
+          "result_count": 0
+        },
+        {
+          "engine": "DDGS",
+          "role": "primary",
+          "status": "timeout",
+          "result_count": 0
+        },
+        {
+          "engine": "Brave",
+          "role": "fallback",
+          "status": "error",
+          "result_count": 0
+        }
       ]
     }
   }
@@ -243,5 +340,10 @@ record tool/engine name, code and exception class names only.
 `url_not_allowed` example:
 
 ```json
-{ "error": { "code": "url_not_allowed", "message": "URL not allowed: scheme 'file' is not allowed, only http and https" } }
+{
+  "error": {
+    "code": "url_not_allowed",
+    "message": "URL not allowed: scheme 'file' is not allowed, only http and https"
+  }
+}
 ```

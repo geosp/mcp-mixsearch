@@ -77,3 +77,38 @@ def test_error_examples_match_the_documented_envelope(tool: str):
             assert details["engine_outcomes"]
             for outcome in details["engine_outcomes"]:
                 EngineOutcomeItem.model_validate(outcome)
+
+
+def _validate_envelope(envelope: dict):
+    assert set(envelope) == {"error"}
+    error = envelope["error"]
+    assert set(error) <= {"code", "message", "details"}
+    assert error["code"] in ERROR_CODES
+    assert isinstance(error["message"], str) and error["message"]
+    if error["code"] == "search_failed":
+        assert error["details"]["reason"] in {"all_engines_failed", "no_applicable_engine"}
+        assert error["details"]["engine_outcomes"]
+        for outcome in error["details"]["engine_outcomes"]:
+            EngineOutcomeItem.model_validate(outcome)
+
+
+def test_tool_contract_markdown_examples_validate():
+    import re
+
+    text = (Path(__file__).resolve().parent.parent / "docs" / "tool-contract.md").read_text()
+    blocks = re.findall(r"```json\n(.*?)\n```", text, re.S)
+    assert blocks
+    for block in blocks:
+        example = json.loads(block)
+        if "error" in example:
+            _validate_envelope(example)
+        elif "query" in example:
+            first = example["results"][0] if example["results"] else None
+            if first is not None and "full_content" not in first:
+                jsonschema.validate(example, SCHEMAS["get_web_search_summaries"])
+            else:
+                jsonschema.validate(example, SCHEMAS["full_web_search"])
+        elif "content" in example:
+            jsonschema.validate(example, SCHEMAS["get_single_web_page_content"])
+        else:
+            raise AssertionError(f"unrecognized example: {example}")

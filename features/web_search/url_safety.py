@@ -123,7 +123,7 @@ class URLGuard:
         try:
             await self.check(url)
         except UnsafeURLError as e:
-            logger.warning(f"Blocked browser request to {url}: {e}")
+            logger.warning("Blocked browser request: exception=%s", type(e).__name__)
             await route.abort("blockedbyclient")
             return
         await route.continue_()

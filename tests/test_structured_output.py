@@ -8,10 +8,12 @@ a real ``WebSearchService`` projection with controlled engines/extractors.
 import logging
 from typing import List, Optional
 
+import jsonschema
 import pytest
 from fastmcp import Client, FastMCP
 
 from features.web_search import schemas
+from features.web_search.filters import SOURCES
 from features.web_search.models import (
     EngineOutcome,
     SearchExecutionError,
@@ -19,7 +21,7 @@ from features.web_search.models import (
 )
 from features.web_search.service import WebSearchService
 from features.web_search.tool import register_tool
-from features.web_search.url_safety import UnsafeURLError
+from features.web_search.url_safety import UnsafeURLError, URLGuard
 
 
 def _app(service):
@@ -162,12 +164,36 @@ async def test_extraction_state_consistency_is_enforced():
         "engine_outcomes": OUTCOMES_OK,
     }
     schemas.SearchResponse.model_validate(base)
-    for broken in (
+    invalid_rows = [
         {**row, "fetch_status": "success"},
         {**row, "fetch_status": "error"},
         {**row, "fetch_status": "success", "full_content": "x", "word_count": 1},
+        {
+            **row,
+            "fetch_status": "success",
+            "full_content": "   ",
+            "content_preview": "x",
+            "word_count": 1,
+        },
+        {
+            **row,
+            "fetch_status": "success",
+            "full_content": "x",
+            "content_preview": "x",
+            "word_count": 1,
+            "error": "boom",
+        },
+        {**row, "fetch_status": "error", "full_content": "x", "error": "boom"},
+        {**row, "fetch_status": "error", "word_count": 1, "error": "boom"},
+        {**row, "fetch_status": "error", "error": "   "},
+        {**row, "fetch_status": "empty", "full_content": "x"},
+        {**row, "fetch_status": "empty", "word_count": 1},
+        {**row, "fetch_status": "empty", "error": "boom"},
+        {**row, "full_content": "x"},
+        {**row, "word_count": 1},
         {**row, "error": "boom"},
-    ):
+    ]
+    for broken in invalid_rows:
         with pytest.raises(Exception):
             schemas.SearchResponse.model_validate({**base, "results": [broken]})
 
@@ -182,6 +208,7 @@ async def test_full_search_result_carries_explicit_metadata():
     # The failed/absent-metadata result: present nulls/empty, never fabricated or dropped.
     assert broken["engines"] == [] and broken["published_date"] is None
     assert broken["full_content"] is None and broken["fetch_status"] == "error"
+    assert ok["retrieved_at"] == broken["retrieved_at"]
     assert broken["error"] == "timeout"
 
 
@@ -227,7 +254,14 @@ async def test_unexpected_service_exception_is_safe_internal_error(caplog):
         assert (
             "RuntimeError" in result.content[0].text or "internal error" in result.content[0].text
         )
-    assert "RuntimeError" in caplog.text
+    assert (
+        "MCP tool 'full_web_search' failed: code=internal_error exceptions=RuntimeError"
+        in caplog.text
+    )
+    assert (
+        "MCP tool 'get_web_search_summaries' failed: code=internal_error exceptions=RuntimeError"
+        in caplog.text
+    )
     assert "secret=abc" not in caplog.text and "secret=xyz" not in caplog.text
 
 
@@ -375,6 +409,8 @@ async def test_single_page_success_validates():
             "get_single_web_page_content", {"url": "https://example.com"}
         )
     schemas.PageContent.model_validate(result.structured_content)
+    assert result.structured_content["word_count"] == 3
+    assert result.content[0].text.startswith("**Page Content from: https://example.com**")
     assert "one two three" in result.content[0].text
 
 
@@ -399,9 +435,7 @@ class ControlledEngine:
     ):
         self.name = name
         self.supported_sources = (
-            frozenset(supported_sources)
-            if supported_sources is not None
-            else frozenset({"web", "news", "images", "videos"})
+            frozenset(supported_sources) if supported_sources is not None else frozenset(SOURCES)
         )
         self.results = results or []
         self.error = error
@@ -678,3 +712,115 @@ class NullMetaService:
                 }
             ],
         }
+
+
+async def test_whitespace_only_extraction_error_falls_back_to_class_name():
+    class WhitespaceExtractor:
+        async def extract(self, url, max_length=None):
+            raise RuntimeError("   ")
+
+    engine = ControlledEngine(
+        "Good", [SearchResult(title="bad", url="https://example.com/x", description="")]
+    )
+    service = await _real_service([engine])
+    service.extractor = WhitespaceExtractor()
+    try:
+        async with Client(_app(service)) as client:
+            result = await client.call_tool(
+                "full_web_search", {"query": "q", "limit": 1}, raise_on_error=False
+            )
+    finally:
+        await service.aclose()
+    assert not result.is_error
+    schemas.SearchResponse.model_validate(result.structured_content)
+    item = result.structured_content["results"][0]
+    assert item["fetch_status"] == "error"
+    assert item["error"] == "RuntimeError"
+    assert item["full_content"] is None
+    assert item["content_preview"] is None
+
+
+async def test_builder_defaults_missing_fetch_status_to_not_requested():
+    model = schemas.build_search_response(
+        {
+            "query": "q",
+            "total_results": 1,
+            "status": "success",
+            "engine_outcomes": [
+                {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+            ],
+            "results": [
+                {
+                    "title": "T",
+                    "url": "https://a.example",
+                    "description": "D",
+                    "engines": ["DDGS"],
+                    "published_date": None,
+                }
+            ],
+        }
+    )
+    item = model.results[0]
+    assert item.fetch_status == "not_requested"
+    assert item.full_content is None
+    assert item.content_preview is None
+    assert item.word_count == 0
+    assert item.error is None
+
+
+def test_advertised_schema_requires_fields_and_rejects_unknown_enums():
+    schema = schemas.SearchResponse.model_json_schema()
+    required = set(schema["required"])
+    assert {"status", "engine_outcomes", "results", "total_results", "query"} <= required
+    item_required = set(schema["$defs"]["SearchResultItem"]["required"])
+    assert "fetch_status" in item_required
+    assert set(schema["properties"]["status"]["enum"]) == {"success", "partial", "empty"}
+    assert set(schema["$defs"]["SearchResultItem"]["properties"]["fetch_status"]["enum"]) == {
+        "not_requested",
+        "success",
+        "empty",
+        "error",
+    }
+    base = {
+        "query": "q",
+        "results": [],
+        "total_results": 0,
+        "status": "empty",
+        "engine_outcomes": [
+            {"engine": "DDGS", "role": "primary", "status": "empty", "result_count": 0}
+        ],
+    }
+    jsonschema.validate(base, schema)
+    for missing in ("status", "engine_outcomes", "results", "total_results"):
+        broken = dict(base)
+        broken.pop(missing)
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(broken, schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({**base, "status": "garbage"}, schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({**base, "engine_outcomes": [{"engine": "x"}]}, schema)
+
+
+async def test_real_service_resolver_failure_is_safe_url_not_allowed():
+    async def failing_resolver(host):
+        raise OSError("Name or service not known secret resolver detail")
+
+    service = WebSearchService(
+        guard=URLGuard(resolver=failing_resolver), engines=[], fallback_engine=None
+    )
+    try:
+        async with Client(_app(service)) as client:
+            result = await client.call_tool(
+                "get_single_web_page_content",
+                {"url": "https://nope.invalid/private?token=SECRET-VALUE"},
+                raise_on_error=False,
+            )
+    finally:
+        await service.aclose()
+    assert result.is_error
+    assert result.structured_content["error"]["code"] == "url_not_allowed"
+    text = result.content[0].text + str(result.structured_content)
+    assert "URL not allowed: could not resolve host 'nope.invalid'" in text
+    assert "Name or service not known" not in text
+    assert "SECRET-VALUE" not in text

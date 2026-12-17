@@ -9,8 +9,8 @@ import pytest
 from config import WebSearchConfig
 from features.web_search import service as service_module
 from features.web_search.engines import BraveApiEngine, DdgsEngine
-from features.web_search.filters import SearchFilters
-from features.web_search.models import SearchExecutionError, SearchResult
+from features.web_search.filters import SOURCES, SearchFilters
+from features.web_search.models import SearchExecutionError, SearchResult, exception_class_chain
 from features.web_search.service import WebSearchService
 
 from .conftest import FakeBrowser, mock_client
@@ -29,9 +29,7 @@ class FakeEngine:
     ):
         self.name = name
         self.supported_sources = (
-            frozenset(supported_sources)
-            if supported_sources is not None
-            else frozenset({"web", "news", "images", "videos"})
+            frozenset(supported_sources) if supported_sources is not None else frozenset(SOURCES)
         )
         self._results = results or []
         self._error = error
@@ -440,3 +438,85 @@ def test_allow_private_urls_from_environment(monkeypatch, env, expected):
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     assert WebSearchService().guard.allow_private is expected
+
+
+async def test_partial_with_zero_fused_results_stays_partial(guard):
+    engines = [FakeEngine("broken", error=RuntimeError("nope")), FakeEngine("empty")]
+    summaries = await make_service(guard, engines).search_summaries("query", SearchFilters())
+    assert summaries["status"] == "partial"
+    assert summaries["results"] == []
+    assert summaries["total_results"] == 0
+    assert [o["status"] for o in summaries["engine_outcomes"]] == ["error", "empty"]
+
+
+async def test_three_primaries_plus_attempted_fallback_preserves_ordered_outcomes(guard):
+    engines = [
+        FakeEngine("one", [result("A")]),
+        FakeEngine("two", []),
+        FakeEngine("three", error=RuntimeError("x")),
+    ]
+    fallback = FakeEngine("Brave", [result("F", url="https://f.example")])
+    summaries = await make_service(guard, engines, fallback_engine=fallback).search_summaries(
+        "q", SearchFilters(limit=5)
+    )
+    assert summaries["status"] == "partial"
+    assert [r["title"] for r in summaries["results"]] == ["A", "F"]
+    assert summaries["engine_outcomes"] == [
+        {"engine": "one", "role": "primary", "status": "success", "result_count": 1},
+        {"engine": "two", "role": "primary", "status": "empty", "result_count": 0},
+        {"engine": "three", "role": "primary", "status": "error", "result_count": 0},
+        {"engine": "Brave", "role": "fallback", "status": "success", "result_count": 1},
+    ]
+
+
+async def test_test_engine_without_declared_sources_supports_every_source(guard):
+    class BareEngine:
+        name = "bare"
+
+        async def search(self, query, filters):
+            return [result("bare result")]
+
+    summaries = await make_service(guard, [BareEngine()]).search_summaries(
+        "q", SearchFilters(source="images")
+    )
+    assert summaries["status"] == "success"
+    assert summaries["engine_outcomes"] == [
+        {"engine": "bare", "role": "primary", "status": "success", "result_count": 1}
+    ]
+
+
+def test_exception_class_chain_handles_cause_cycles_and_truncation():
+    leaf = ValueError("secret")
+    middle = RuntimeError("secret")
+    middle.__cause__ = leaf
+    assert exception_class_chain(middle) == "RuntimeError->ValueError"
+
+    cycle = RuntimeError("x")
+    cycle.__cause__ = cycle
+    assert exception_class_chain(cycle) == "RuntimeError"
+
+    deep = ValueError("x")
+    for _ in range(6):
+        nxt = RuntimeError("x")
+        nxt.__cause__ = deep
+        deep = nxt
+    chain = exception_class_chain(deep)
+    assert chain.count("->") == 5
+    assert chain.endswith("->...")
+
+
+async def test_info_logs_do_not_include_raw_query_or_url(guard, caplog):
+    import httpx
+
+    caplog.set_level(logging.INFO, logger="features.web_search")
+    engine = FakeEngine("engine", [result("python")])
+    article = "<html><body><article><p>" + "extracted words " * 30 + "</p></article></body></html>"
+    service = make_service(
+        guard,
+        [engine],
+        handler=lambda request: httpx.Response(200, text=article),
+    )
+    await service.search_and_extract("SECRET-QUERY-VALUE", SearchFilters(), include_content=False)
+    await service.extract_single_page("https://example.com/path?token=SECRET-URL-VALUE")
+    assert "SECRET-QUERY-VALUE" not in caplog.text
+    assert "SECRET-URL-VALUE" not in caplog.text
