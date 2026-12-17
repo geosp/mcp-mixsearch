@@ -189,3 +189,16 @@ async def test_single_page_unsafe_url_is_a_tool_error(client):
     )
     assert result.is_error
     assert "URL not allowed: scheme 'file' is not allowed" in result.content[0].text
+
+
+async def test_tool_info_logs_redact_query_and_url(client, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="features.web_search")
+    await client.call_tool("full_web_search", {"query": "SECRET-QUERY"})
+    await client.call_tool("get_web_search_summaries", {"query": "SECRET-QUERY"})
+    await client.call_tool(
+        "get_single_web_page_content", {"url": "https://example.com/?token=SECRET-URL"}
+    )
+    assert "SECRET-QUERY" not in caplog.text
+    assert "SECRET-URL" not in caplog.text

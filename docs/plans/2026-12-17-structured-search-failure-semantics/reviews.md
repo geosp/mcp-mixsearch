@@ -113,3 +113,29 @@ Diff base `e132a396933c35842b2613ecfd5e6eee0834014a`..`a91d3e0`; fixes committed
 | IR1-N25 | Nit | failure | Extraction debug log specific redaction test | accepted: same class-name log change as tested warning path; covered by code review |
 
 All three reviewers completed; all Majors fixed and confirmed by regression tests (three key fixes mutation-checked). Round 2 re-runs all three lenses on the fixed commit per rigorous policy.
+
+## 2026-12-17 · impl-review · phase 01 · round 2 · passed
+Diff base `e132a396933c35842b2613ecfd5e6a8c6b1f6f2a2`? Actual base `e132a396933c35842b2613ecfd5e6eee0834014a`..`28a57fdfa19eb4e2ac9c152cb2275aed51d63ad6`; fixes committed `5bc9ede` (plus appended tool log test in the review-log commit). Reviewers (fresh context, one at a time; raw reports `docs/reviews/2026-12-17-structured-search-failure-semantics/raw/impl-review-02-*.md`): contract ✅ · failure/retry ✅ · scope ✅
+
+| ID | Sev | Lens | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| IR2-M1 | Major | contract, failure, scope | Timeout-plus-success partial classification had no test that failed if `timeout` were dropped from the failed set | fixed: added `test_timeout_plus_success_is_partial`; mutation check failed without the fix |
+| IR2-M2 | Major | contract, failure, scope | Raw engine `result_count` for `success` was only tested at 0/1 | fixed: `test_results_are_limited` asserts raw count 8 with limit 3; mutation check failed without the fix |
+| IR2-N1 | Nit | contract | `_validate_envelope` duplicated JSON/markdown envelope checks with fewer assertions | fixed: single helper used by both; markdown examples classified by section heading in `test_tool_contract_markdown_examples_validate` |
+| IR2-N2 | Nit | contract | `exception_class_chain` mirrors kit private helper | accepted: kit exposes no public class-name helper; this is a log-name helper, not duplicate error normalization |
+| IR2-N3 | Nit | contract | Summary `retrieved_at` single-stamp untested | fixed: summary items assert equal `retrieved_at` |
+| IR2-N4 | Nit | contract | Real server thread daemon flag unobserved | fixed: startup test asserts `handle.thread.daemon is True` |
+| IR2-N5 | Nit | contract, failure, scope | Teardown error could mask original startup/test error | fixed: `_clients` preserves original exception while still closing sockets; `_stop_http_handles` assigns `should_exit` inside try/finally; sockets close on every path |
+| IR2-N6 | Nit | contract | Engine/tool info-log redaction unobserved | fixed: `test_tool_info_logs_redact_query_and_url` + service info-log test; engine log lines are static strings with no query/URL (grep-verified), so no runtime test added |
+| IR2-N7 | Nit | contract | Version 3.0.0 unasserted | fixed: discovery test asserts installed `mcp-service-kit` 0.4.1 and `mcp-mixsearch` 3.0.0 |
+| IR2-N8 | Nit | contract | Markdown example classifier could let malformed full example validate as summary | fixed: classify by nearest `##` section heading; full/summary/page schemas asserted per section |
+| IR2-N9 | Nit | contract, failure, scope | `_search_failure_details` validation could escape the provider handler | fixed: guarded details build returns provider `internal_error`; test raises `SearchExecutionError` with invalid outcome and asserts safe provider envelope |
+| IR2-N10 | Nit | contract, failure, scope | `exception_class_chain` follows `__cause__` only, not implicit `__context__` | accepted: docstring and kit behavior use explicit causes; no provider `raise ... from` dependency on implicit context |
+| IR2-S1 | Nit | contract, failure, scope | Fallback outcome in `search_failed.details` not exact-asserted | fixed: service test with failing primary+fallback and protocol exact outcome list include `role: fallback` |
+| IR2-S2 | Nit | contract, scope | All-rows-dropped (`success` outcome, `empty` status) case untested | fixed: service test asserts `status=empty`, `results=[]`, outcome `success` with raw count 1 |
+| IR2-S3 | Nit | contract, scope | Fallback unsupported-for-web guard untested | fixed: `test_unsupported_fallback_is_not_attempted_or_recorded` asserts no call and no fallback outcome |
+| IR2-S4 | Nit | scope | Provider error pass-through not exact-asserted over kit | fixed: protocol tests assert exact envelope for `url_not_allowed` and exact fixed message/envelope for `internal_error`, and exact `search_failed` details/outcomes |
+| IR2-S5 | Nit | failure, scope | Pre-existing `max_concurrent_requests <= 0` semaphore deadlock and URLGuard cache TTL fail-open | accepted: pre-existing behavior outside this plan and explicitly unchanged (R6/non-goals) |
+| IR2-S6 | Nit | contract | Protocol fixture teardown masking original error | fixed: same as IR2-N5; startup failure test still asserts `SystemExit` cause |
+
+All three reviewers completed; all Majors fixed with mutation-checked tests; accepted Nits carry explicit rationale. Round 2 is the final permitted implementation review round (no Blocker or Major remains open), so the phase is impl-reviewed.
