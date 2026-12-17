@@ -108,6 +108,13 @@ async def test_failing_and_slow_engines_are_logged_and_skipped(guard, caplog):
 
     assert [r["title"] for r in summaries["results"]] == ["python release"]
     assert summaries["results"][0]["engines"] == ["good"]
+    assert summaries["status"] == "partial"
+    assert [(o["engine"], o["status"]) for o in summaries["engine_outcomes"]] == [
+        ("broken", "error"),
+        ("slow", "timeout"),
+        ("empty", "empty"),
+        ("good", "success"),
+    ]
     messages = caplog.text
     assert "broken failed: RuntimeError" in messages
     assert "boom" not in messages
@@ -233,6 +240,10 @@ async def test_results_are_limited(guard):
         "python", SearchFilters(limit=3)
     )
     assert summaries["total_results"] == 3
+    assert summaries["status"] == "success"
+    assert summaries["engine_outcomes"] == [
+        {"engine": "many", "role": "primary", "status": "success", "result_count": 8}
+    ]
 
 
 async def test_fallback_not_used_when_results_reach_limit(guard):
@@ -276,6 +287,8 @@ async def test_slow_fallback_times_out(guard, caplog, monkeypatch):
         "q", SearchFilters(limit=5)
     )
     assert [r["title"] for r in summaries["results"]] == ["a", "b"]
+    assert summaries["status"] == "partial"
+    assert summaries["engine_outcomes"][-1]["status"] == "timeout"
     assert "Brave timed out" in caplog.text
 
 
@@ -520,3 +533,57 @@ async def test_info_logs_do_not_include_raw_query_or_url(guard, caplog):
     await service.extract_single_page("https://example.com/path?token=SECRET-URL-VALUE")
     assert "SECRET-QUERY-VALUE" not in caplog.text
     assert "SECRET-URL-VALUE" not in caplog.text
+
+
+async def test_only_missing_url_rows_report_success_outcome_and_empty_status(guard):
+    engines = [FakeEngine("bad", [SearchResult(title="no url", url=None, description="")])]
+    summaries = await make_service(guard, engines).search_summaries("q", SearchFilters())
+    assert summaries["status"] == "empty"
+    assert summaries["results"] == []
+    assert summaries["engine_outcomes"] == [
+        {"engine": "bad", "role": "primary", "status": "success", "result_count": 1}
+    ]
+
+
+async def test_all_failing_primaries_and_fallback_keep_fallback_outcome(guard):
+    fallback = FakeEngine("Brave", error=RuntimeError("fallback down"))
+    primary = FakeEngine("primary", error=RuntimeError("primary down"))
+    with pytest.raises(SearchExecutionError) as exc_info:
+        await make_service(guard, [primary], fallback_engine=fallback).search_summaries(
+            "q", SearchFilters()
+        )
+    assert exc_info.value.reason == "all_engines_failed"
+    assert [o.to_dict() for o in exc_info.value.outcomes] == [
+        {"engine": "primary", "role": "primary", "status": "error", "result_count": 0},
+        {"engine": "Brave", "role": "fallback", "status": "error", "result_count": 0},
+    ]
+
+
+async def test_unsupported_fallback_is_not_attempted_or_recorded(guard):
+    fallback = FakeEngine("fallback", supported_sources={"images"})
+    primary = FakeEngine("primary", [])
+    summaries = await make_service(guard, [primary], fallback_engine=fallback).search_summaries(
+        "q", SearchFilters(source="web", limit=5)
+    )
+    assert fallback.calls == 0
+    assert summaries["status"] == "empty"
+    assert summaries["engine_outcomes"] == [
+        {"engine": "primary", "role": "primary", "status": "empty", "result_count": 0}
+    ]
+
+
+async def test_timeout_plus_success_is_partial(guard):
+    config = WebSearchConfig(brave_api_key=None, engine_timeout_seconds=0.02)
+    engines = [
+        FakeEngine("slow", [result("late")], delay=1.0),
+        FakeEngine("good", [result("kept")]),
+    ]
+    summaries = await make_service(guard, engines, config=config).search_summaries(
+        "q", SearchFilters()
+    )
+    assert summaries["status"] == "partial"
+    assert [r["title"] for r in summaries["results"]] == ["kept"]
+    assert [(o["engine"], o["status"]) for o in summaries["engine_outcomes"]] == [
+        ("slow", "timeout"),
+        ("good", "success"),
+    ]

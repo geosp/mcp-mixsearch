@@ -319,6 +319,7 @@ async def test_summaries_schema_published_date_and_defaults():
     schemas.SummaryResponse.model_validate(result.structured_content)
     items = result.structured_content["results"]
     assert items[0]["published_date"] == "2026-01-01"
+    assert items[0]["retrieved_at"] == items[1]["retrieved_at"]
     assert items[1]["engines"] == [] and items[1]["published_date"] is None
     assert "engines" in items[1]
 
@@ -824,3 +825,26 @@ async def test_real_service_resolver_failure_is_safe_url_not_allowed():
     assert "URL not allowed: could not resolve host 'nope.invalid'" in text
     assert "Name or service not known" not in text
     assert "SECRET-VALUE" not in text
+
+
+class InvalidOutcomeService:
+    async def search_and_extract(
+        self, query, filters, include_content=True, max_content_length=None
+    ):
+        raise SearchExecutionError(
+            "all_engines_failed",
+            [EngineOutcome("X", "primary", "bogus", 0)],  # type: ignore[arg-type]
+        )
+
+
+async def test_invalid_search_execution_outcome_is_provider_internal_error():
+    async with Client(_app(InvalidOutcomeService())) as client:
+        result = await client.call_tool("full_web_search", {"query": "q"}, raise_on_error=False)
+    assert result.is_error
+    assert result.structured_content == {
+        "error": {
+            "code": "internal_error",
+            "message": "Tool 'full_web_search' failed with an internal error",
+        }
+    }
+    assert "bogus" not in str(result.structured_content)

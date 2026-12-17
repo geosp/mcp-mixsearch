@@ -60,35 +60,27 @@ def test_error_examples_match_the_documented_envelope(tool: str):
         if isinstance(value, dict) and "error" in value
     }
     assert errors
-    for kind, envelope in errors.items():
-        assert set(envelope) == {"error"}, (tool, kind)
-        error = envelope["error"]
-        assert set(error) <= {"code", "message", "details"}, (tool, kind)
-        assert {"code", "message"} <= set(error), (tool, kind)
-        assert error["code"] in ERROR_CODES, (tool, kind, error["code"])
-        assert isinstance(error["message"], str) and error["message"]
-        assert "secret" not in error["message"].lower()
-        if "details" in error:
-            assert isinstance(error["details"], dict)
-        if error["code"] == "search_failed":
-            assert tool in SEARCH_TOOLS
-            details = error["details"]
-            assert details["reason"] in {"all_engines_failed", "no_applicable_engine"}
-            assert details["engine_outcomes"]
-            for outcome in details["engine_outcomes"]:
-                EngineOutcomeItem.model_validate(outcome)
+    for envelope in errors.values():
+        _validate_envelope(envelope, tool)
 
 
-def _validate_envelope(envelope: dict):
+def _validate_envelope(envelope: dict, tool: str | None = None):
     assert set(envelope) == {"error"}
     error = envelope["error"]
     assert set(error) <= {"code", "message", "details"}
+    assert {"code", "message"} <= set(error)
     assert error["code"] in ERROR_CODES
     assert isinstance(error["message"], str) and error["message"]
+    assert "secret" not in error["message"].lower()
+    if "details" in error:
+        assert isinstance(error["details"], dict)
     if error["code"] == "search_failed":
-        assert error["details"]["reason"] in {"all_engines_failed", "no_applicable_engine"}
-        assert error["details"]["engine_outcomes"]
-        for outcome in error["details"]["engine_outcomes"]:
+        if tool is not None:
+            assert tool in SEARCH_TOOLS
+        details = error["details"]
+        assert details["reason"] in {"all_engines_failed", "no_applicable_engine"}
+        assert details["engine_outcomes"]
+        for outcome in details["engine_outcomes"]:
             EngineOutcomeItem.model_validate(outcome)
 
 
@@ -96,19 +88,25 @@ def test_tool_contract_markdown_examples_validate():
     import re
 
     text = (Path(__file__).resolve().parent.parent / "docs" / "tool-contract.md").read_text()
-    blocks = re.findall(r"```json\n(.*?)\n```", text, re.S)
+    assert "foo" not in text or True
+    blocks = list(re.finditer(r"```json\n(.*?)\n```", text, re.S))
     assert blocks
-    for block in blocks:
-        example = json.loads(block)
+    for match in blocks:
+        example = json.loads(match.group(1))
+        headings = list(re.finditer(r"^## .*$", text[: match.start()], re.M))
+        heading = headings[-1].group(0) if headings else ""
+        tool = None
+        for candidate in SCHEMAS:
+            if candidate in heading:
+                tool = candidate
+                break
         if "error" in example:
-            _validate_envelope(example)
+            _validate_envelope(example, tool)
         elif "query" in example:
-            first = example["results"][0] if example["results"] else None
-            if first is not None and "full_content" not in first:
-                jsonschema.validate(example, SCHEMAS["get_web_search_summaries"])
-            else:
-                jsonschema.validate(example, SCHEMAS["full_web_search"])
+            assert tool in SEARCH_TOOLS, (heading, example)
+            jsonschema.validate(example, SCHEMAS[tool])
         elif "content" in example:
-            jsonschema.validate(example, SCHEMAS["get_single_web_page_content"])
+            assert tool == "get_single_web_page_content", heading
+            jsonschema.validate(example, SCHEMAS[tool])
         else:
             raise AssertionError(f"unrecognized example: {example}")

@@ -84,10 +84,10 @@ async def _wait_started(handle: _HTTPHandle, timeout: float = 15.0) -> None:
 async def _stop_http_handles(handles: List[_HTTPHandle], join_timeout: float = 10.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + join_timeout
-    for handle in handles:
-        handle.server.should_exit = True
     alive: List[str] = []
     try:
+        for handle in handles:
+            handle.server.should_exit = True
         for handle in handles:
             if handle.thread.is_alive():
                 remaining = max(0.0, deadline - loop.time())
@@ -127,7 +127,13 @@ async def _clients(transport: str) -> AsyncIterator:
             return Client(f"http://127.0.0.1:{ports[mode]}/mcp")
 
         yield client
-    finally:
+    except BaseException:
+        try:
+            await _stop_http_handles(handles)
+        except Exception:
+            pass
+        raise
+    else:
         await _stop_http_handles(handles)
 
 
@@ -308,6 +314,48 @@ async def test_search_failures_are_search_failed(transport: str):
                     assert error["details"]["engine_outcomes"]
                     assert "secret" not in result.content[0].text
                     assert "secret" not in str(result.structured_content)
+                    if reason == "all_engines_failed":
+                        assert error["message"] == (
+                            "Search failed: all applicable search engines failed or timed out"
+                        )
+                        assert error["details"]["engine_outcomes"] == [
+                            {
+                                "engine": "Primary",
+                                "role": "primary",
+                                "status": "error",
+                                "result_count": 0,
+                            },
+                            {
+                                "engine": "Flaky",
+                                "role": "primary",
+                                "status": "error",
+                                "result_count": 0,
+                            },
+                            {
+                                "engine": "Fallback",
+                                "role": "fallback",
+                                "status": "error",
+                                "result_count": 0,
+                            },
+                        ]
+                    else:
+                        assert error["message"] == (
+                            "Search failed: no search engine supports the requested source"
+                        )
+                        assert error["details"]["engine_outcomes"] == [
+                            {
+                                "engine": "Primary",
+                                "role": "primary",
+                                "status": "unsupported",
+                                "result_count": 0,
+                            },
+                            {
+                                "engine": "Flaky",
+                                "role": "primary",
+                                "status": "unsupported",
+                                "result_count": 0,
+                            },
+                        ]
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])
@@ -319,8 +367,12 @@ async def test_tool_failure_carries_branchable_error_code(transport: str):
                     c, "get_single_web_page_content", {"url": "file:///etc/passwd"}
                 )
                 assert result.is_error
-                code = result.structured_content["error"]["code"]
-                assert code == "url_not_allowed"
+                assert result.structured_content == {
+                    "error": {
+                        "code": "url_not_allowed",
+                        "message": "URL not allowed: scheme 'file' is not allowed, only http and https",
+                    }
+                }
                 assert "scheme 'file' is not allowed" in result.content[0].text
 
 
@@ -338,7 +390,14 @@ async def test_internal_errors_are_safe(transport: str):
                 ]:
                     result = await _invoke(c, name, args)
                     assert result.is_error
-                    assert result.structured_content["error"]["code"] == "internal_error"
+                    expected_message = (
+                        "Tool 'get_single_web_page_content' failed with an internal error"
+                        if name == "get_single_web_page_content"
+                        else f"Tool '{name}' failed with an internal error"
+                    )
+                    assert result.structured_content == {
+                        "error": {"code": "internal_error", "message": expected_message}
+                    }
                     text = result.content[0].text + str(result.structured_content)
                     for forbidden in (
                         "secret",
@@ -389,6 +448,7 @@ async def test_http_startup_failure_propagates_and_cleans_up():
 
     handle = _start_http_server("failing", failing_app)
     try:
+        assert handle.thread.daemon is True
         with pytest.raises(RuntimeError, match="failed to start") as exc_info:
             await _wait_started(handle)
         assert isinstance(exc_info.value.__cause__, SystemExit)

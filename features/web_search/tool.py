@@ -111,8 +111,13 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
                 max_content_length=max_content_length,
             )
         except SearchExecutionError as exc:
+            try:
+                details = _search_failure_details(exc)
+            except Exception as detail_exc:
+                _log_failure("full_web_search", "internal_error", detail_exc)
+                return _internal_error("full_web_search")
             _log_failure("full_web_search", "search_failed", exc)
-            return error_envelope("search_failed", str(exc), _search_failure_details(exc))
+            return error_envelope("search_failed", str(exc), details)
         except Exception as exc:
             _log_failure("full_web_search", "internal_error", exc)
             return _internal_error("full_web_search")
@@ -171,8 +176,13 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
         try:
             result = await web_search_service.search_summaries(query=query, filters=filters)
         except SearchExecutionError as exc:
+            try:
+                details = _search_failure_details(exc)
+            except Exception as detail_exc:
+                _log_failure("get_web_search_summaries", "internal_error", detail_exc)
+                return _internal_error("get_web_search_summaries")
             _log_failure("get_web_search_summaries", "search_failed", exc)
-            return error_envelope("search_failed", str(exc), _search_failure_details(exc))
+            return error_envelope("search_failed", str(exc), details)
         except Exception as exc:
             _log_failure("get_web_search_summaries", "internal_error", exc)
             return _internal_error("get_web_search_summaries")
