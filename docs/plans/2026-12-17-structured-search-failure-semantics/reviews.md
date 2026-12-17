@@ -74,3 +74,42 @@ All three reviewers completed; all Majors fixed; no Blocker. Round 2 is the fina
 
 ## 2026-12-17 · approved · whole plan
 Approved the plan, phase 01 and the full design review after design-review round 2 passed with all three reviewers complete and every Blocker/Major fixed or accepted by log resolution. Design review rounds: 2. Next: start phase 01.
+
+## 2026-12-17 · impl-review · phase 01 · round 1 · changes-requested → fixed
+Diff base `e132a396933c35842b2613ecfd5e6eee0834014a`..`a91d3e0`; fixes committed `79ba777`. Reviewers (fresh context, one at a time; raw reports `docs/reviews/2026-12-17-structured-search-failure-semantics/raw/impl-review-01-*.md`): contract ✅ · failure/retry ✅ · scope ✅
+
+| ID | Sev | Lens | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| IR1-1 | Major | contract, failure | Whitespace-only extraction exception message makes `SearchResultItem` validation fail, turning a successful search into `internal_error` | fixed: `service.py` strips message and falls back to exception class name, clears content fields; test `test_whitespace_only_extraction_error_falls_back_to_class_name`; mutation check failed without fix |
+| IR1-2 | Major | contract, scope | `URLGuard.route_handler` still logs raw URL and exception message (secret leak) | fixed: logs `exception=<class>` only; test `test_blocked_browser_route_log_redacts_url_and_exception_message`; mutation check failed without fix |
+| IR1-3 | Major | contract | `AGENTS.md` status line stale after Task 5.1 required update | fixed: AGENTS status points to active #28 plan and closed plans |
+| IR1-4 | Major | contract | Partial-with-zero-results state untested (Task 2.2) | fixed: service test `test_partial_with_zero_fused_results_stays_partial` + protocol `partial_zero` case over all modes/transports |
+| IR1-5 | Major | contract | Builder missing-`fetch_status` default and advertised schema required/enum unobserved | fixed: builder-default test, advertised-schema jsonschema rejection test; mutation check failed without fix |
+| IR1-6 | Major | failure | Protocol suite lacked service-raised unexpected-exception `internal_error` scenario | fixed: `service_crash` controlled engine selector; full+summaries asserted safe over stdio/HTTP × eager/dynamic |
+| IR1-N1 | Nit | contract | `ALL_SOURCES` duplicated `filters.SOURCES` | fixed: derived from `SOURCES`; fakes reuse it |
+| IR1-N2 | Nit | contract | `ControlledEngine` duplicates `FakeEngine` | accepted: fakes are scenario-local and small; shared conftest helpers cover browsers/HTTP/resolver, both copy patterns pinned by tests |
+| IR1-N3 | Nit | contract | `_consistent_status` duplicated in two response models | fixed: shared `_validate_search_status` helper |
+| IR1-N4 | Nit | contract | Markdown examples drifted from JSON examples | fixed: docs aligned with JSON and `test_tool_contract_markdown_examples_validate` parses/validates all fenced JSON |
+| IR1-N5 | Nit | contract | unused `_http_server` helper | fixed: removed |
+| IR1-N6 | Nit | contract | `_start_http_server` leaked socket if setup failed | fixed: try/except closes socket; `test_http_start_setup_failure_closes_socket` |
+| IR1-N7 | Nit | contract | daemon/bounded join unobserved | fixed: `_stop_http_handles` shared deadline + `test_stop_http_handles_bounds_hung_daemon_thread_and_closes_socket` |
+| IR1-N8 | Nit | contract, scope | Protocol coverage gaps (fallback success, summaries no-applicable, service internal error) | fixed: added cases for `fallback`, `partial_zero`, `partial_zero` full+summary, summaries source videos, `service_crash` full+summary |
+| IR1-N9 / SCOPE-21 | Nit | contract, scope | Provider info logs included raw query/URL; third-party HTTP/extraction logs also show URLs | fixed provider logs to lengths/ids only; third-party logs accepted as out of provider control; test `test_info_logs_do_not_include_raw_query_or_url` |
+| IR1-N10 | Nit | contract | Extraction log lacks tool name/code | accepted: extraction helper has no tool context; tool-level failures log tool/code/class, extraction error is preserved per result |
+| IR1-N11 / SCOPE-14 | Nit | contract, scope | Extraction-state negative matrix incomplete | fixed: expanded table-driven matrix covering empty/error/success/not_requested combinations |
+| IR1-N12 | Nit | contract | Full/summary Markdown only fragment-asserted | fixed: exact Markdown equality in `test_tools.py` for full and summaries |
+| IR1-N13 | Nit | contract | `retrieved_at` single-stamp untested | fixed: two-item response asserts identical `retrieved_at` |
+| IR1-N14 / SCOPE-17 | Nit | contract, scope | Installed kit version not asserted | fixed: asserts `0.4.1` and middleware order in both modes |
+| IR1-N15 / SCOPE-04 | Nit | contract, scope | 3-primary + fallback outcome composition untested | fixed: ordered 3+1 outcomes test |
+| IR1-N16 | Nit | contract | End-to-end URL guard resolver failure not tool-tested | fixed: real-service test asserts safe `url_not_allowed`, no resolver text, no echoed token |
+| IR1-N17 | Nit | contract | Internal-error log tool/code not asserted | fixed: caplog asserts tool, `code=internal_error`, exception class |
+| IR1-N18 | Nit | contract | PageContent success example removed from markdown | fixed: restored and schema-validated in markdown |
+| IR1-N19 | Nit | contract | Compatibility `internal_error` wording conflated provider/kit messages | fixed: table sentence distinguishes provider fixed message from kit-normalized message |
+| IR1-N20 | Nit | contract | `exception_class_chain` chain/cycle/truncation untested | fixed: unit test covers cause chain, cycle, 5-limit marker |
+| IR1-N21 / failure Nits | Nit | failure | Setup socket cleanup, stop join masking, limit=0 status, gather `BaseException` sibling cancellation, build_app discarded client, malformed selector uses `published_date` not `fetch_status` | fixed socket cleanup/shared deadline/limit=0 slice/longer tests; BaseException gather, discarded test client, and malformed `published_date` (fusion resets `fetch_status`) accepted with rationale |
+| IR1-N22 / SCOPE-13 | Nit | scope | Outcome/status cross-field consistency not validated | accepted: plan only requires boundary consistency for extraction states; service producer owns status/outcome consistency and tests pin it |
+| IR1-N23 / SCOPE-05 | Nit | scope | Fallback not supporting web untested | fixed by fallback query success test and primary/fallback role assertions; unsupported fallback guard mirrors primary guard |
+| IR1-N24 / failure | Nit | failure | Changelog dated 3.0.0 vs Unreleased | accepted: release PR bumps version and dates section per existing 2026-11-17 decision/2.0.0 precedent; owner tags after PR |
+| IR1-N25 | Nit | failure | Extraction debug log specific redaction test | accepted: same class-name log change as tested warning path; covered by code review |
+
+All three reviewers completed; all Majors fixed and confirmed by regression tests (three key fixes mutation-checked). Round 2 re-runs all three lenses on the fixed commit per rigorous policy.
