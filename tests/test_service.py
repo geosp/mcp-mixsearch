@@ -10,7 +10,7 @@ from config import WebSearchConfig
 from features.web_search import service as service_module
 from features.web_search.engines import BraveApiEngine, DdgsEngine
 from features.web_search.filters import SearchFilters
-from features.web_search.models import SearchResult
+from features.web_search.models import SearchExecutionError, SearchResult
 from features.web_search.service import WebSearchService
 
 from .conftest import FakeBrowser, mock_client
@@ -25,8 +25,14 @@ class FakeEngine:
         results: List[SearchResult] = None,
         error: Exception = None,
         delay: float = 0.0,
+        supported_sources=None,
     ):
         self.name = name
+        self.supported_sources = (
+            frozenset(supported_sources)
+            if supported_sources is not None
+            else frozenset({"web", "news", "images", "videos"})
+        )
         self._results = results or []
         self._error = error
         self._delay = delay
@@ -86,7 +92,7 @@ async def test_overlapping_results_are_fused_by_rrf_without_duplicates(guard):
 
 async def test_failing_and_slow_engines_are_logged_and_skipped(guard, caplog):
     engines = [
-        FakeEngine("broken", error=RuntimeError("boom")),
+        FakeEngine("broken", error=RuntimeError("boom secret-token=abc")),
         FakeEngine("slow", [result("too late")], delay=1.0),
         FakeEngine("empty"),
         FakeEngine("good", [result("python release")]),
@@ -105,7 +111,9 @@ async def test_failing_and_slow_engines_are_logged_and_skipped(guard, caplog):
     assert [r["title"] for r in summaries["results"]] == ["python release"]
     assert summaries["results"][0]["engines"] == ["good"]
     messages = caplog.text
-    assert "broken failed" in messages and "boom" in messages
+    assert "broken failed: RuntimeError" in messages
+    assert "boom" not in messages
+    assert "secret-token" not in messages
     assert "slow timed out" in messages
     assert "Search engine good: 1 results in" in messages
 
@@ -119,10 +127,106 @@ async def test_engines_run_concurrently(guard):
     assert summaries["total_results"] == 3
 
 
-async def test_no_results_when_every_engine_fails(guard):
-    engines = [FakeEngine("a", error=RuntimeError("x")), FakeEngine("b")]
+async def test_all_applicable_engines_failing_raises_search_execution_error(guard):
+    engines = [
+        FakeEngine("a", error=RuntimeError("secret engine detail")),
+        FakeEngine("b", error=RuntimeError("another secret")),
+    ]
+    with pytest.raises(SearchExecutionError) as exc_info:
+        await make_service(guard, engines).search_summaries("query", SearchFilters())
+    exc = exc_info.value
+    assert exc.reason == "all_engines_failed"
+    assert [o.to_dict() for o in exc.outcomes] == [
+        {"engine": "a", "role": "primary", "status": "error", "result_count": 0},
+        {"engine": "b", "role": "primary", "status": "error", "result_count": 0},
+    ]
+    assert "secret" not in str(exc)
+
+
+async def test_timeout_outcome_is_recorded_and_fails_when_no_engine_succeeds(guard):
+    config = WebSearchConfig(brave_api_key=None, engine_timeout_seconds=0.02)
+    engines = [FakeEngine("slow", [result("late")], delay=1.0)]
+    with pytest.raises(SearchExecutionError) as exc_info:
+        await make_service(guard, engines, config=config).search_summaries("query", SearchFilters())
+    assert exc_info.value.reason == "all_engines_failed"
+    assert exc_info.value.outcomes[0].status == "timeout"
+    assert exc_info.value.outcomes[0].result_count == 0
+
+
+async def test_every_engine_returning_no_matches_is_legitimate_empty_success(guard):
+    engines = [FakeEngine("a"), FakeEngine("b")]
     summaries = await make_service(guard, engines).search_summaries("query", SearchFilters())
-    assert summaries == {"query": "query", "results": [], "total_results": 0, "status": "success"}
+    assert summaries["results"] == []
+    assert summaries["total_results"] == 0
+    assert summaries["status"] == "empty"
+    assert [o["status"] for o in summaries["engine_outcomes"]] == ["empty", "empty"]
+
+
+async def test_mixed_success_and_failure_is_partial_with_outcomes(guard):
+    engines = [
+        FakeEngine("broken", error=RuntimeError("nope")),
+        FakeEngine("good", [result("kept")]),
+    ]
+    summaries = await make_service(guard, engines).search_summaries("query", SearchFilters())
+    assert summaries["status"] == "partial"
+    assert [r["title"] for r in summaries["results"]] == ["kept"]
+    assert [(o["engine"], o["status"]) for o in summaries["engine_outcomes"]] == [
+        ("broken", "error"),
+        ("good", "success"),
+    ]
+
+
+async def test_unsupported_engine_is_recorded_without_being_called(guard):
+    engine = FakeEngine("webonly", supported_sources={"web"})
+    other = FakeEngine("image", supported_sources={"images"})
+    summaries = await make_service(guard, [engine, other]).search_summaries(
+        "query", SearchFilters(source="images")
+    )
+    assert engine.calls == 0
+    assert summaries["status"] == "empty"
+    assert summaries["engine_outcomes"] == [
+        {"engine": "webonly", "role": "primary", "status": "unsupported", "result_count": 0},
+        {"engine": "image", "role": "primary", "status": "empty", "result_count": 0},
+    ]
+
+
+async def test_no_applicable_engine_raises_search_execution_error(guard):
+    engine = FakeEngine("webonly", supported_sources={"web"})
+    with pytest.raises(SearchExecutionError) as exc_info:
+        await make_service(guard, [engine]).search_summaries(
+            "query", SearchFilters(source="videos")
+        )
+    assert exc_info.value.reason == "no_applicable_engine"
+    assert engine.calls == 0
+    assert exc_info.value.outcomes[0].status == "unsupported"
+
+
+async def test_fallback_success_after_primary_failures_is_partial(guard):
+    fallback = FakeEngine("Brave", [result("from browser")])
+    engine = FakeEngine("cheap", error=RuntimeError("nope"))
+    summaries = await make_service(guard, [engine], fallback_engine=fallback).search_summaries(
+        "q", SearchFilters(limit=5)
+    )
+    assert summaries["status"] == "partial"
+    assert [r["title"] for r in summaries["results"]] == ["from browser"]
+    assert summaries["engine_outcomes"][-1] == {
+        "engine": "Brave",
+        "role": "fallback",
+        "status": "success",
+        "result_count": 1,
+    }
+
+
+async def test_fallback_failure_is_partial_but_keeps_primary_results(guard):
+    fallback = FakeEngine("Brave", error=RuntimeError("fallback down"))
+    engine = FakeEngine("cheap", [result("from cheap")])
+    summaries = await make_service(guard, [engine], fallback_engine=fallback).search_summaries(
+        "q", SearchFilters(limit=5)
+    )
+    assert summaries["status"] == "partial"
+    assert [r["title"] for r in summaries["results"]] == ["from cheap"]
+    assert summaries["engine_outcomes"][-1]["engine"] == "Brave"
+    assert summaries["engine_outcomes"][-1]["status"] == "error"
 
 
 async def test_results_are_limited(guard):
@@ -215,6 +319,45 @@ async def test_search_and_extract_marks_blocked_urls_as_errors(guard):
     assert good["word_count"] > 0
     assert blocked["fetch_status"] == "error" and "not a public address" in blocked["error"]
     assert blocked["full_content"] == ""
+
+
+async def test_include_content_false_reports_not_requested_extraction(guard):
+    engine = FakeEngine("engine", [result("python")])
+    response = await make_service(guard, [engine]).search_and_extract(
+        "python", SearchFilters(), include_content=False
+    )
+    item = response["results"][0]
+    assert item["fetch_status"] == "not_requested"
+    assert item["full_content"] == ""
+    assert item["content_preview"] == ""
+    assert item["word_count"] == 0
+    assert item["error"] is None
+
+
+async def test_empty_extraction_is_reported_as_empty(guard):
+    from .conftest import FakePage
+
+    engine = FakeEngine("engine", [result("python", url="https://example.com/blank")])
+    service = make_service(
+        guard,
+        [engine],
+        handler=lambda request: httpx.Response(200, text="<html><body></body></html>"),
+        browser=FakeBrowser(FakePage(evaluate_result="")),
+    )
+    response = await service.search_and_extract("python", SearchFilters())
+    item = response["results"][0]
+    assert item["fetch_status"] == "empty"
+    assert item["full_content"] == ""
+    assert item["content_preview"] == ""
+    assert item["word_count"] == 0
+
+
+async def test_extraction_logs_redact_exception_message(guard, caplog):
+    engine = FakeEngine("engine", [result("blocked", url="http://intranet.internal/x")])
+    caplog.set_level(logging.WARNING)
+    await make_service(guard, [engine]).search_and_extract("q", SearchFilters())
+    assert "UnsafeURLError" in caplog.text
+    assert "not a public address" not in caplog.text
 
 
 async def test_extract_single_page_applies_configured_max_length(guard):

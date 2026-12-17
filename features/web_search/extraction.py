@@ -94,7 +94,7 @@ class ContentExtractor:
         except UnsafeURLError:
             raise
         except Exception as e:
-            logger.debug(f"HTTP extraction failed for {url}: {e}")
+            logger.debug("HTTP extraction failed: exception=%s", type(e).__name__)
 
         return truncate(await self._extract_with_browser(url), max_length)
 

@@ -78,7 +78,7 @@ class URLGuard:
 
         host = parts.hostname
         if not host:
-            raise UnsafeURLError(f"URL has no host: {url}")
+            raise UnsafeURLError("URL has no host")
 
         if self.allow_private:
             return
@@ -100,7 +100,7 @@ class URLGuard:
         try:
             addresses = await self._resolver(host)
         except OSError as e:
-            raise UnsafeURLError(f"could not resolve host '{host}': {e}") from e
+            raise UnsafeURLError(f"could not resolve host '{host}'") from e
         if not addresses:
             raise UnsafeURLError(f"could not resolve host '{host}'")
 

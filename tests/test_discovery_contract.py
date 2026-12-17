@@ -1,8 +1,7 @@
-"""Discovery-surface contract for Service Kit v0.4.0 (issue #26, phase 01).
+"""Discovery-surface contract for Service Kit v0.4.1 (issues #26, #28).
 
 These tests build the kit server app (``create_mcp_app``), not a bare FastMCP, so the discovery
-transform the kit installs is exercised. The tools still return Markdown in this phase; phase 02 adds
-typed ``structuredContent``.
+transform the kit installs and its output validation are exercised.
 """
 
 import pytest
@@ -26,12 +25,17 @@ class FakeService:
             "query": query,
             "total_results": 1,
             "status": "success",
+            "engine_outcomes": [
+                {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+            ],
             "results": [
                 {
                     "title": "T",
                     "url": "https://a.example",
                     "description": "D",
                     "full_content": "body of A",
+                    "content_preview": "body of A",
+                    "word_count": 3,
                     "fetch_status": "success",
                     "error": None,
                     "engines": ["DDGS"],
@@ -39,11 +43,17 @@ class FakeService:
             ],
         }
 
+    async def extract_single_page(self, url, max_content_length=None):
+        return "one two three"
+
     async def search_summaries(self, query, filters):
         return {
             "query": query,
             "total_results": 1,
             "status": "success",
+            "engine_outcomes": [
+                {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+            ],
             "results": [
                 {
                     "title": "S",
@@ -54,9 +64,6 @@ class FakeService:
                 }
             ],
         }
-
-    async def extract_single_page(self, url, max_content_length=None):
-        return "one two three"
 
 
 def _make_app(mode: str):
@@ -242,3 +249,12 @@ def test_health_reports_version_over_kit_http_app():
         response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "healthy"
+
+
+def test_kit_app_installs_error_normalization_outermost():
+    from mcp_service_kit.errors import ErrorNormalizationMiddleware
+    from mcp_service_kit.validation import OutputValidationMiddleware
+
+    middleware = _make_app("eager").middleware
+    assert isinstance(middleware[0], ErrorNormalizationMiddleware)
+    assert isinstance(middleware[-1], OutputValidationMiddleware)

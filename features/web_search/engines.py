@@ -37,6 +37,7 @@ class SearchEngine(Protocol):
     """A search backend"""
 
     name: str
+    supported_sources: frozenset[str]
 
     async def search(self, query: str, filters: SearchFilters) -> List[SearchResult]: ...
 
@@ -45,6 +46,7 @@ class BraveApiEngine:
     """Official Brave Search API (https://api.search.brave.com)"""
 
     name = "BraveAPI"
+    supported_sources = frozenset({"web", "news"})
     WEB_URL = "https://api.search.brave.com/res/v1/web/search"
     NEWS_URL = "https://api.search.brave.com/res/v1/news/search"
 
@@ -53,7 +55,7 @@ class BraveApiEngine:
         self._http = http_client
 
     async def search(self, query: str, filters: SearchFilters) -> List[SearchResult]:
-        if filters.source not in ("web", "news"):
+        if filters.source not in self.supported_sources:
             return []  # Images and videos are left to the next engine
 
         is_news = filters.source == "news"
@@ -103,6 +105,7 @@ class DdgsEngine:
     """ddgs metasearch library"""
 
     name = "DDGS"
+    supported_sources = frozenset({"web", "news", "images", "videos"})
 
     def __init__(self, backend: str = "auto", ddgs_factory: Callable[[], Any] = DDGS):
         """
@@ -135,6 +138,7 @@ class BraveBrowserEngine:
     """Scrapes search.brave.com in the shared browser"""
 
     name = "Brave"
+    supported_sources = frozenset({"web"})
     SEARCH_URL = "https://search.brave.com/search"
     EXTRACT_JS = """
         () => {
@@ -158,7 +162,7 @@ class BraveBrowserEngine:
         self._browser = browser
 
     async def search(self, query: str, filters: SearchFilters) -> List[SearchResult]:
-        if filters.source != "web":
+        if filters.source not in self.supported_sources:
             return []  # The results page only lists web results
 
         url = f"{self.SEARCH_URL}?{urlencode({'q': query, 'spellcheck': '1', **filters.brave_web_params()})}"
@@ -214,6 +218,7 @@ class DuckDuckGoHtmlEngine:
     """Scrapes the DuckDuckGo HTML results page"""
 
     name = "DuckDuckGo"
+    supported_sources = frozenset({"web"})
     SEARCH_URL = "https://html.duckduckgo.com/html/"
 
     def __init__(self, http_client: httpx.AsyncClient, user_agent: Callable[[], str]):
@@ -221,7 +226,7 @@ class DuckDuckGoHtmlEngine:
         self._user_agent = user_agent
 
     async def search(self, query: str, filters: SearchFilters) -> List[SearchResult]:
-        if filters.source != "web":
+        if filters.source not in self.supported_sources:
             return []  # The HTML page only lists web results
 
         response = await self._http.get(

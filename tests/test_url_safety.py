@@ -50,11 +50,20 @@ async def test_allow_private_still_enforces_scheme():
 
 
 async def test_unresolvable_host_is_rejected():
-    async def failing_resolver(host):
+    async def fail(host):
         raise OSError("Name or service not known")
 
-    with pytest.raises(UnsafeURLError, match="could not resolve"):
-        await URLGuard(resolver=failing_resolver).check("https://nope.invalid/")
+    with pytest.raises(UnsafeURLError) as exc_info:
+        await URLGuard(resolver=fail).check("https://nope.invalid/")
+    assert "could not resolve host 'nope.invalid'" in str(exc_info.value)
+    assert "Name or service not known" not in str(exc_info.value)
+
+
+async def test_no_host_error_does_not_echo_the_url(guard):
+    with pytest.raises(UnsafeURLError) as exc_info:
+        await guard.check("http:///secret-token-value")
+    assert str(exc_info.value) == "URL has no host"
+    assert "secret-token-value" not in str(exc_info.value)
 
 
 async def test_resolution_is_cached():

@@ -21,12 +21,17 @@ class FakeService:
             "query": query,
             "total_results": 2,
             "status": "success",
+            "engine_outcomes": [
+                {"engine": "BraveAPI", "role": "primary", "status": "success", "result_count": 2}
+            ],
             "results": [
                 {
                     "title": "Good",
                     "url": "https://a.example",
                     "description": "A",
                     "full_content": "Body of A",
+                    "content_preview": "Body of A",
+                    "word_count": 2,
                     "fetch_status": "success",
                     "error": None,
                     "engines": ["BraveAPI", "DDGS"],
@@ -46,8 +51,11 @@ class FakeService:
         self.calls.append(("search_summaries", query, filters))
         return {
             "query": query,
-            "total_results": 1,
+            "total_results": 2,
             "status": "success",
+            "engine_outcomes": [
+                {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 2}
+            ],
             "results": [
                 {
                     "title": "Summary",

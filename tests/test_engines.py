@@ -260,3 +260,10 @@ async def test_scraping_engines_answer_web_only(guard, source):
 
     assert requests == []
     assert browser.pages_opened == 0
+
+
+def test_engines_declare_their_supported_sources():
+    assert BraveApiEngine.supported_sources == frozenset({"web", "news"})
+    assert DdgsEngine.supported_sources == frozenset({"web", "news", "images", "videos"})
+    assert DuckDuckGoHtmlEngine.supported_sources == frozenset({"web"})
+    assert BraveBrowserEngine.supported_sources == frozenset({"web"})

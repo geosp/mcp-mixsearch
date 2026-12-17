@@ -1,8 +1,4 @@
-"""The documented contract examples must match the advertised schemas (issue #26, phase 03, R1/R2/R5).
-
-Keeps docs/examples/tool-contract-examples.json honest: every success example validates against the
-same ``outputSchema`` the server advertises, and every error example is the documented envelope shape.
-"""
+"""The documented contract examples must match the advertised schemas (issues #26, #28)."""
 
 import json
 from pathlib import Path
@@ -10,7 +6,12 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from features.web_search.schemas import PageContent, SearchResponse, SummaryResponse
+from features.web_search.schemas import (
+    EngineOutcomeItem,
+    PageContent,
+    SearchResponse,
+    SummaryResponse,
+)
 
 EXAMPLES = json.loads(
     (
@@ -22,17 +23,57 @@ SCHEMAS = {
     "get_web_search_summaries": SummaryResponse.model_json_schema(),
     "get_single_web_page_content": PageContent.model_json_schema(),
 }
-ERROR_CODES = {"url_not_allowed", "search_failed", "internal_error"}
+SUCCESS_KEYS = {"success", "partial", "empty"}
+ERROR_CODES = {
+    "url_not_allowed",
+    "search_failed",
+    "internal_error",
+    "invalid_arguments",
+    "unknown_tool",
+    "tool_error",
+    "authorization_error",
+    "output_validation_failed",
+}
+SEARCH_TOOLS = {"full_web_search", "get_web_search_summaries"}
 
 
 @pytest.mark.parametrize("tool", sorted(EXAMPLES))
-def test_success_examples_validate_against_advertised_schema(tool: str):
-    jsonschema.validate(EXAMPLES[tool]["success"], SCHEMAS[tool])
+def test_all_examples_cover_success_and_error(tool: str):
+    assert set(EXAMPLES[tool]) & SUCCESS_KEYS
+    assert any(isinstance(value, dict) and "error" in value for value in EXAMPLES[tool].values())
+
+
+@pytest.mark.parametrize("tool", sorted(EXAMPLES))
+@pytest.mark.parametrize("kind", sorted(SUCCESS_KEYS))
+def test_success_examples_validate_against_advertised_schema(tool: str, kind: str):
+    example = EXAMPLES[tool].get(kind)
+    if example is None:
+        pytest.skip(f"{tool} has no {kind} example")
+    jsonschema.validate(example, SCHEMAS[tool])
 
 
 @pytest.mark.parametrize("tool", sorted(EXAMPLES))
 def test_error_examples_match_the_documented_envelope(tool: str):
-    envelope = EXAMPLES[tool]["error"]
-    assert set(envelope) == {"error"}
-    assert envelope["error"]["code"] in ERROR_CODES
-    assert isinstance(envelope["error"]["message"], str)
+    errors = {
+        kind: value
+        for kind, value in EXAMPLES[tool].items()
+        if isinstance(value, dict) and "error" in value
+    }
+    assert errors
+    for kind, envelope in errors.items():
+        assert set(envelope) == {"error"}, (tool, kind)
+        error = envelope["error"]
+        assert set(error) <= {"code", "message", "details"}, (tool, kind)
+        assert {"code", "message"} <= set(error), (tool, kind)
+        assert error["code"] in ERROR_CODES, (tool, kind, error["code"])
+        assert isinstance(error["message"], str) and error["message"]
+        assert "secret" not in error["message"].lower()
+        if "details" in error:
+            assert isinstance(error["details"], dict)
+        if error["code"] == "search_failed":
+            assert tool in SEARCH_TOOLS
+            details = error["details"]
+            assert details["reason"] in {"all_engines_failed", "no_applicable_engine"}
+            assert details["engine_outcomes"]
+            for outcome in details["engine_outcomes"]:
+                EngineOutcomeItem.model_validate(outcome)
