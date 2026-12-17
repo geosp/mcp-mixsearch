@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: Failure semantics, extraction states and contract release
-status: in-progress
+status: done
 branch: feat/28-structured-search-failure-semantics
 base: e132a396933c35842b2613ecfd5e6eee0834014a
 delivers: [R1, R2, R3, R4, R5, R6, R7, R8, R9]

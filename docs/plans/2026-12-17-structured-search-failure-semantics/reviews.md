@@ -115,7 +115,7 @@ Diff base `e132a396933c35842b2613ecfd5e6eee0834014a`..`a91d3e0`; fixes committed
 All three reviewers completed; all Majors fixed and confirmed by regression tests (three key fixes mutation-checked). Round 2 re-runs all three lenses on the fixed commit per rigorous policy.
 
 ## 2026-12-17 · impl-review · phase 01 · round 2 · passed
-Diff base `e132a396933c35842b2613ecfd5e6a8c6b1f6f2a2`? Actual base `e132a396933c35842b2613ecfd5e6eee0834014a`..`28a57fdfa19eb4e2ac9c152cb2275aed51d63ad6`; fixes committed `5bc9ede` (plus appended tool log test in the review-log commit). Reviewers (fresh context, one at a time; raw reports `docs/reviews/2026-12-17-structured-search-failure-semantics/raw/impl-review-02-*.md`): contract ✅ · failure/retry ✅ · scope ✅
+Diff base `e132a396933c35842b2613ecfd5e6eee0834014a`..`28a57fdfa19eb4e2ac9c152cb2275aed51d63ad6`; fixes committed `5bc9ede`, with the appended tool log test in this review-log commit.
 
 | ID | Sev | Lens | Finding | Resolution |
 | --- | --- | --- | --- | --- |
@@ -139,3 +139,9 @@ Diff base `e132a396933c35842b2613ecfd5e6a8c6b1f6f2a2`? Actual base `e132a396933c
 | IR2-S6 | Nit | contract | Protocol fixture teardown masking original error | fixed: same as IR2-N5; startup failure test still asserts `SystemExit` cause |
 
 All three reviewers completed; all Majors fixed with mutation-checked tests; accepted Nits carry explicit rationale. Round 2 is the final permitted implementation review round (no Blocker or Major remains open), so the phase is impl-reviewed.
+
+## 2026-12-17 · done · phase 01
+Phase 01 completed: all 10 tasks ticked, design review round 2 passed, implementation review round 2 passed with all Majors fixed and mutation-checked, real-service and protocol suites pass across eager/dynamic and stdio/Streamable HTTP, manual check recorded in `docs/demos/2026-12-17-structured-search-failure-semantics/README.md`, and full verification (`uv sync --locked`, ruff check/format, mypy, pytest, sync_agents --check) passes.
+
+## 2026-12-17 · ADR review
+ADRs in force reviewed: ADR-0001 (fuse parallel engines with RRF), ADR-0002 (Docker image holds the app; tag pins code). Created ADR-0003 (`docs/adrs/0003-structured-search-failure-contract.md`) recording the long-term output-contract decision: explicit engine outcomes and search statuses, `search_failed` for total failure, schema-enforced extraction states, distinct safe provider errors with Service Kit framework normalization, and major-version contract changes with migration guidance. Plan closed.

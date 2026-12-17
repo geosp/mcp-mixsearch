@@ -1,13 +1,13 @@
 ---
 title: Structured search failure semantics and extraction states
-status: in-progress
+status: closed
 created: 2026-12-17
 updated: 2026-12-17
 risk: rigorous
 triggers: [public-contract, migration, architecture, security]
 design_review: { status: passed, rounds: 2, last: 2026-12-17 }
 approved: 2026-12-17
-adr_review: null
+adr_review: 2026-12-17
 ---
 
 # Structured search failure semantics and extraction states
@@ -201,7 +201,7 @@ Deliver as one PR on a feature branch, version 3.0.0; owner tags after review. T
 
 | Phase | Title | Status | Tasks |
 | --- | --- | --- | --- |
-| 01 | Failure semantics, extraction states and contract release | in-progress | 10/10 |
+| 01 | Failure semantics, extraction states and contract release | done | 10/10 |
 
 ## Decision log
 
