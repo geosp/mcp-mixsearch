@@ -1,13 +1,13 @@
 ---
 phase: 1
 title: Failure semantics, extraction states and contract release
-status: draft
-branch: null
-base: null
+status: in-progress
+branch: feat/28-structured-search-failure-semantics
+base: e132a396933c35842b2613ecfd5e6eee0834014a
 delivers: [R1, R2, R3, R4, R5, R6, R7, R8, R9]
 design_review: { status: passed, rounds: 2, last: 2026-12-17 }
 impl_review: { status: none, rounds: 0, last: null }
-approved: null
+approved: 2026-12-17
 ---
 
 # Phase 01 · Failure semantics, extraction states and contract release

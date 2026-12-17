@@ -71,3 +71,6 @@ Commit `39952dad5a1ec7821865be4094b10e69f4c0bcfa`. Reviewers: fresh reader ✅ �
 | R2-ZN5 | Nit | zoom out | success outcome can coincide with status empty after fusion drops rows | fixed: notes D1 documents raw result_count vs fused empty |
 
 All three reviewers completed; all Majors fixed; no Blocker. Round 2 is the final design round (round limit 2), so the plan is ready for approval.
+
+## 2026-12-17 · approved · whole plan
+Approved the plan, phase 01 and the full design review after design-review round 2 passed with all three reviewers complete and every Blocker/Major fixed or accepted by log resolution. Design review rounds: 2. Next: start phase 01.

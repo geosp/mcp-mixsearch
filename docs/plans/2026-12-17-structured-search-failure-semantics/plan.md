@@ -1,12 +1,12 @@
 ---
 title: Structured search failure semantics and extraction states
-status: draft
+status: in-progress
 created: 2026-12-17
 updated: 2026-12-17
 risk: rigorous
 triggers: [public-contract, migration, architecture, security]
 design_review: { status: passed, rounds: 2, last: 2026-12-17 }
-approved: null
+approved: 2026-12-17
 adr_review: null
 ---
 
