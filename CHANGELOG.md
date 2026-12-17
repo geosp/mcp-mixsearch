@@ -7,6 +7,57 @@ that changes behavior, configuration or tool output.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-17
+
+### Added
+
+- `engine_outcomes` on `full_web_search` and `get_web_search_summaries`: one ordered
+  `{engine, role, status, result_count}` record per configured primary engine plus an attempted
+  fallback. Statuses are `success`, `empty`, `error`, `timeout`, and `unsupported`; unsupported
+  engines are not called and do not count as search success or failure. (#28)
+- Explicit search `status`: `success`, `partial` (at least one applicable engine failed/timed out,
+  available results kept) and `empty` (all applicable engines succeeded with no matches). (#28)
+- Structured `search_failed` error with `details.reason` (`all_engines_failed` or
+  `no_applicable_engine`) and `details.engine_outcomes` when no applicable engine succeeds. (#28)
+- Extraction `fetch_status` vocabulary `not_requested | success | empty | error` with
+  schema-enforced enum and boundary-model validation of matching content/preview/word-count/error
+  fields; extraction errors are preserved per result. (#28)
+- Service Kit v0.4.1, which normalizes framework tool-execution failures into structured
+  `invalid_arguments`, `unknown_tool`, `tool_error`, `authorization_error` and `internal_error`
+  envelopes. (#28)
+
+### Changed
+
+- **Breaking:** search `status` is no longer always `"success"`; all-engine failure now returns
+  `isError` with `search_failed` instead of an empty success; response models require
+  `engine_outcomes`. Update consumers to branch on `isError`/`error.code` and `status` before caching
+  or ingesting. See `docs/compatibility.md` for the 2.0.0 → 3.0.0 migration. (#28)
+- **Breaking:** full-search `include_content=False` now reports `fetch_status: "not_requested"` (not
+  `"success"`), `success` requires non-null non-empty content, a blank extraction reports `"empty"`,
+  and failed extraction preserves the actual error with null content. (#28)
+- **Breaking:** provider errors are classified and redacted: search execution failure is
+  `search_failed` with safe details, unexpected service/formatting/model-building failures are
+  `internal_error` with a fixed safe message, and `url_not_allowed` keeps only the URL guard's safe
+  domain reason. Raw exception text/tracebacks are no longer exposed in tool errors or provider logs
+  (per-result extraction `error` text is intentionally preserved). Framework errors now carry
+  `structuredContent.error.code` via Service Kit v0.4.1 instead of bare text. (#28)
+- Version bumped to **3.0.0** for the breaking search/extraction/error contract; Service Kit pinned to
+  `v0.4.1` in `pyproject.toml` and `uv.lock`. (#28)
+
+### Fixed
+
+- All applicable search engines failing no longer masquerades as `status: "success"` with zero
+  results; legitimate no-match is `status: "empty"`, and mixed success/failure is `partial` with
+  outcomes preserved. (#28)
+- Response-building, formatting and boundary-validation bugs no longer report `search_failed` with
+  raw exception text; they return safe `internal_error` distinct from search execution failure. (#28)
+- `SearchResponse`/`SummaryResponse` reject undocumented `status`/`fetch_status` strings via the
+  advertised schema, and extraction-state field combinations are validated before serialization.
+  (#28)
+- The protocol compliance fixture binds owned sockets before serving, uses daemon server threads
+  with startup-failure capture and bounded joins, and drives a real `WebSearchService` with
+  controlled engines/extractor across stdio, Streamable HTTP, eager and dynamic modes. (#28)
+
 ## [2.0.0] - 2026-12-16
 
 ### Added
@@ -85,6 +136,7 @@ The version in `pyproject.toml` before the first tagged release. It was never ta
   JavaScript.
 - Only public http(s) URLs are fetched.
 
-[Unreleased]: https://github.com/geosp/mcp-mixsearch/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/geosp/mcp-mixsearch/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/geosp/mcp-mixsearch/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/geosp/mcp-mixsearch/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/geosp/mcp-mixsearch/releases/tag/v1.1.0

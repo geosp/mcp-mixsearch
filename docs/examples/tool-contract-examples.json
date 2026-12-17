@@ -9,7 +9,7 @@
           "description": "An open protocol that standardizes how applications provide context to LLMs.",
           "engines": ["DDGS", "BraveAPI"],
           "published_date": "2026-12-01",
-          "retrieved_at": "2026-12-16T07:00:00+00:00",
+          "retrieved_at": "2026-12-17T07:00:00+00:00",
           "full_content": "The Model Context Protocol (MCP) is an open standard ...",
           "content_preview": "The Model Context Protocol (MCP) is ...",
           "word_count": 204,
@@ -22,7 +22,7 @@
           "description": "Summary from the engine even though extraction failed.",
           "engines": ["DDGS"],
           "published_date": null,
-          "retrieved_at": "2026-12-16T07:00:00+00:00",
+          "retrieved_at": "2026-12-17T07:00:00+00:00",
           "full_content": null,
           "content_preview": null,
           "word_count": 0,
@@ -31,10 +31,67 @@
         }
       ],
       "total_results": 2,
-      "status": "success"
+      "status": "success",
+      "engine_outcomes": [
+        {"engine": "BraveAPI", "role": "primary", "status": "unsupported", "result_count": 0},
+        {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 2}
+      ]
+    },
+    "partial": {
+      "query": "model context protocol",
+      "results": [
+        {
+          "title": "Model Context Protocol",
+          "url": "https://modelcontextprotocol.io",
+          "description": "An open protocol for LLM context.",
+          "engines": ["DDGS"],
+          "published_date": "2026-12-01",
+          "retrieved_at": "2026-12-17T07:00:00+00:00",
+          "full_content": null,
+          "content_preview": null,
+          "word_count": 0,
+          "fetch_status": "not_requested",
+          "error": null
+        }
+      ],
+      "total_results": 1,
+      "status": "partial",
+      "engine_outcomes": [
+        {"engine": "BraveAPI", "role": "primary", "status": "timeout", "result_count": 0},
+        {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1},
+        {"engine": "Brave", "role": "fallback", "status": "error", "result_count": 0}
+      ]
+    },
+    "empty": {
+      "query": "no such page",
+      "results": [],
+      "total_results": 0,
+      "status": "empty",
+      "engine_outcomes": [
+        {"engine": "BraveAPI", "role": "primary", "status": "empty", "result_count": 0},
+        {"engine": "DDGS", "role": "primary", "status": "empty", "result_count": 0},
+        {"engine": "Brave", "role": "fallback", "status": "empty", "result_count": 0}
+      ]
     },
     "error": {
-      "error": { "code": "search_failed", "message": "all engines failed" }
+      "error": {
+        "code": "search_failed",
+        "message": "Search failed: all applicable search engines failed or timed out",
+        "details": {
+          "reason": "all_engines_failed",
+          "engine_outcomes": [
+            {"engine": "BraveAPI", "role": "primary", "status": "error", "result_count": 0},
+            {"engine": "DDGS", "role": "primary", "status": "timeout", "result_count": 0},
+            {"engine": "Brave", "role": "fallback", "status": "error", "result_count": 0}
+          ]
+        }
+      }
+    },
+    "internal_error": {
+      "error": {
+        "code": "internal_error",
+        "message": "Tool 'full_web_search' failed with an internal error"
+      }
     }
   },
   "get_web_search_summaries": {
@@ -47,14 +104,60 @@
           "description": "An open protocol for LLM context.",
           "engines": ["DDGS"],
           "published_date": "2026-12-01",
-          "retrieved_at": "2026-12-16T07:00:00+00:00"
+          "retrieved_at": "2026-12-17T07:00:00+00:00"
         }
       ],
       "total_results": 1,
-      "status": "success"
+      "status": "success",
+      "engine_outcomes": [
+        {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+      ]
+    },
+    "partial": {
+      "query": "model context protocol",
+      "results": [
+        {
+          "title": "Model Context Protocol",
+          "url": "https://modelcontextprotocol.io",
+          "description": "An open protocol for LLM context.",
+          "engines": ["DDGS"],
+          "published_date": null,
+          "retrieved_at": "2026-12-17T07:00:00+00:00"
+        }
+      ],
+      "total_results": 1,
+      "status": "partial",
+      "engine_outcomes": [
+        {"engine": "BraveAPI", "role": "primary", "status": "error", "result_count": 0},
+        {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+      ]
+    },
+    "empty": {
+      "query": "no such page",
+      "results": [],
+      "total_results": 0,
+      "status": "empty",
+      "engine_outcomes": [
+        {"engine": "DDGS", "role": "primary", "status": "empty", "result_count": 0}
+      ]
     },
     "error": {
-      "error": { "code": "search_failed", "message": "all engines failed" }
+      "error": {
+        "code": "search_failed",
+        "message": "Search failed: no search engine supports the requested source",
+        "details": {
+          "reason": "no_applicable_engine",
+          "engine_outcomes": [
+            {"engine": "DuckDuckGo", "role": "primary", "status": "unsupported", "result_count": 0}
+          ]
+        }
+      }
+    },
+    "internal_error": {
+      "error": {
+        "code": "internal_error",
+        "message": "Tool 'get_web_search_summaries' failed with an internal error"
+      }
     }
   },
   "get_single_web_page_content": {
@@ -62,12 +165,18 @@
       "url": "https://modelcontextprotocol.io",
       "content": "The Model Context Protocol (MCP) is an open standard ...",
       "word_count": 204,
-      "retrieved_at": "2026-12-16T07:00:00+00:00"
+      "retrieved_at": "2026-12-17T07:00:00+00:00"
     },
     "error": {
       "error": {
         "code": "url_not_allowed",
         "message": "URL not allowed: scheme 'file' is not allowed, only http and https"
+      }
+    },
+    "internal_error": {
+      "error": {
+        "code": "internal_error",
+        "message": "Tool 'get_single_web_page_content' failed with an internal error"
       }
     }
   }

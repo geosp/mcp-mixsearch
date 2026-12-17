@@ -1,42 +1,93 @@
 # Tool output contract
 
-Issue #26 gives every web-search tool a typed `outputSchema` and native `structuredContent`, alongside
-the human-readable Markdown (returned unchanged). A programmatic client can branch on `isError`, read a
-machine-readable error code, and validate the success payload against the advertised schema — with no
-Markdown parsing. This page documents the contract; the examples below live in
-[`examples/tool-contract-examples.json`](examples/tool-contract-examples.json) and a test validates each
-success example against the schema the server advertises.
+Version **3.0.0** (Service Kit `v0.4.1`). Every web-search tool advertises a typed `outputSchema` and
+returns native `structuredContent`, alongside the human-readable Markdown in `content[0].text`
+(unchanged for successful searches). Programmatic clients branch on `isError`, read a
+machine-readable error code, and validate success payloads against the advertised schema without
+parsing Markdown. Examples live in
+[`examples/tool-contract-examples.json`](examples/tool-contract-examples.json) and tests validate each
+against the advertised schemas and error envelope.
+
+Breaking changes from 2.0.0 and migration steps are in [compatibility.md](compatibility.md).
 
 ## Discovery modes and transports
 
-The server defaults to **dynamic discovery**: only `search_tools` and `call_tool` are advertised; find a
-tool by name with `search_tools`, then invoke it through `call_tool`. Set `MCP_TOOL_DISCOVERY=eager` to
-restore the direct catalog (all three tools advertised and directly callable). The success payloads and
-error envelope are **identical in both modes**; a proxied result is unwrapped (the object payload is the
+The server defaults to **dynamic discovery**: only `search_tools` and `call_tool` are advertised; find
+a tool by name with `search_tools`, then invoke it through `call_tool`. Set `MCP_TOOL_DISCOVERY=eager`
+to restore the direct catalog (all three tools advertised and directly callable). Success payloads and
+error envelopes are identical in both modes; a proxied result is unwrapped (the object payload is the
 model itself, never `{"result": …}`) and equals the direct call. Works over stdio and Streamable HTTP.
 
-Each tool returns both renderings from one source: `content[0].text` is the unchanged Markdown and
-`structuredContent` is the schema-valid object.
+## Search status and engine outcomes
 
-## `full_web_search` — `SearchResponse`
+Both search tools (`full_web_search` and `get_web_search_summaries`) return these top-level fields:
 
 | Field | Type | Notes |
 | --- | --- | --- |
 | `query` | string | Echoed query |
-| `results` | array of item | One entry per merged result |
-| `total_results` | integer | Count of `results` |
-| `status` | string | `"success"` on a successful search |
+| `results` | array | One entry per merged result |
+| `total_results` | integer | Always equals `len(results)` |
+| `status` | `"success" \| "partial" \| "empty"` | See the status table below |
+| `engine_outcomes` | array of outcome | Ordered primary outcomes, then any attempted fallback |
 
-Result item: `title`, `url`, `description` (strings; empty string when an engine omitted them, never
-`null`); `engines` (array of engine labels that contributed this result, `[]` if none);
-`published_date` (the **engine-provided** publication date verbatim, e.g. `"2 days ago"` or an ISO date,
-or `null` when the engine gave none — never a retrieval time; when several engines returned the same URL
-it is the first date any of them supplied); `retrieved_at` (ISO-8601 UTC, stamped when
-the response is built — this is when *we* fetched it, distinct from `published_date`); `full_content`
-(extracted page text, `null` on extraction failure), `content_preview`, `word_count` (integer),
-`fetch_status` (`"success"` or `"error"` for this result's content extraction) and `error` (`null`, or the
-extraction error text). A result whose extraction failed still appears, with `fetch_status="error"`; the
-overall call is still a success (partial failure ≠ tool failure).
+`status` values:
+
+| Status | Meaning |
+| --- | --- |
+| `success` | All applicable engines succeeded and results were returned |
+| `empty` | Every applicable engine succeeded (returned no matches) and there are no results |
+| `partial` | At least one applicable engine failed or timed out, but at least one succeeded or returned empty; available fused results are returned (possibly zero) |
+
+When no applicable engine succeeds — every applicable primary and attempted fallback failed/timed out,
+or no engine supports the requested source — **the tool returns `isError` with `search_failed`**, not a
+successful empty response. Unsupported engines are never counted as a successful or failed search.
+
+`engine_outcomes` item:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `engine` | string | Engine label, e.g. `DDGS`, `BraveAPI`, `Brave` |
+| `role` | `"primary" \| "fallback"` | Config primaries first; fallback appended only when attempted |
+| `status` | `"success" \| "empty" \| "error" \| "timeout" \| "unsupported"` | Engine attempt outcome |
+| `result_count` | integer ≥ 0 | Raw engine results for `success`; `0` for every other status |
+
+Every configured primary appears once in configured order, including `unsupported` engines (which are
+not called). The fallback (the Brave browser engine) is attempted only for a `web` source when fused
+results are below `limit`; its outcome appears only when it was attempted. A primary or fallback that
+returns only unusable rows (missing/blank URLs) can report `success` with `result_count > 0` while
+fusion drops those rows and the response status is `empty`. Engine outcomes carry no exception text.
+
+## `full_web_search` — `SearchResponse`
+
+Top-level fields above, plus result items:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `title` | string | Empty string if an engine omitted it; never null |
+| `url` | string | Empty string if an engine omitted it; never null |
+| `description` | string | Empty string if an engine omitted it; never null |
+| `engines` | array of string | Labels of engines that contributed this result, `[]` if none |
+| `published_date` | string \| null | Engine-provided publication date verbatim (e.g. `"2 days ago"` or ISO 8601), or null; never a retrieval time. When several engines returned the same URL it is the first date any supplied |
+| `retrieved_at` | string | ISO-8601 UTC when this response was built; stamped once per response |
+| `full_content` | string \| null | Extracted page text (`null` unless `fetch_status="success"`) |
+| `content_preview` | string \| null | Short preview (`null` unless `fetch_status="success"`) |
+| `word_count` | integer | Whitespace-token count of the extracted text (`0` unless success) |
+| `fetch_status` | `"not_requested" \| "success" \| "empty" \| "error"` | Extraction state for this result |
+| `error` | string \| null | Preserved extraction error text when `fetch_status="error"`, else null |
+
+Extraction states (the advertised JSON Schema enforces the enum and requires the field; boundary
+validation enforces the matching field combination before the response is returned):
+
+| `fetch_status` | When | `full_content` / `content_preview` | `word_count` | `error` |
+| --- | --- | --- | --- | --- |
+| `not_requested` | `include_content=False` | both null | 0 | null |
+| `success` | extraction returned usable text | both non-null, non-empty | > 0 | null |
+| `empty` | extraction completed with no usable text | both null | 0 | null |
+| `error` | extraction raised | both null | 0 | actual extraction error text |
+
+A result whose extraction failed still appears and the search call remains a success (partial
+extraction failure is not a tool failure). Extraction error text is the one place exception-derived
+text is exposed; tool-level errors do not expose raw exception text.
 
 Success example:
 
@@ -48,9 +99,9 @@ Success example:
       "title": "Model Context Protocol",
       "url": "https://modelcontextprotocol.io",
       "description": "An open protocol that standardizes how applications provide context to LLMs.",
-      "engines": ["DDGS", "BraveAPI"],
+      "engines": ["DDGS"],
       "published_date": "2026-12-01",
-      "retrieved_at": "2026-12-16T07:00:00+00:00",
+      "retrieved_at": "2026-12-17T07:00:00+00:00",
       "full_content": "The Model Context Protocol (MCP) is an open standard ...",
       "content_preview": "The Model Context Protocol (MCP) is ...",
       "word_count": 204,
@@ -59,17 +110,14 @@ Success example:
     }
   ],
   "total_results": 1,
-  "status": "success"
+  "status": "success",
+  "engine_outcomes": [
+    {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+  ]
 }
 ```
 
-## `get_web_search_summaries` — `SummaryResponse`
-
-Same top-level shape (`query`, `results`, `total_results`, `status`). Each item carries
-`title`, `url`, `description`, `engines`, `published_date` and `retrieved_at` (same semantics as above),
-with no content-extraction fields.
-
-Success example:
+Partial-success example (one engine failed, one succeeded; results are still usable):
 
 ```json
 {
@@ -81,11 +129,62 @@ Success example:
       "description": "An open protocol for LLM context.",
       "engines": ["DDGS"],
       "published_date": "2026-12-01",
-      "retrieved_at": "2026-12-16T07:00:00+00:00"
+      "retrieved_at": "2026-12-17T07:00:00+00:00",
+      "full_content": null,
+      "content_preview": null,
+      "word_count": 0,
+      "fetch_status": "not_requested",
+      "error": null
     }
   ],
   "total_results": 1,
-  "status": "success"
+  "status": "partial",
+  "engine_outcomes": [
+    {"engine": "BraveAPI", "role": "primary", "status": "timeout", "result_count": 0},
+    {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1},
+    {"engine": "Brave", "role": "fallback", "status": "error", "result_count": 0}
+  ]
+}
+```
+
+Legitimate empty example (`status="empty"`, not an error):
+
+```json
+{
+  "query": "no such page",
+  "results": [],
+  "total_results": 0,
+  "status": "empty",
+  "engine_outcomes": [
+    {"engine": "DDGS", "role": "primary", "status": "empty", "result_count": 0}
+  ]
+}
+```
+
+## `get_web_search_summaries` — `SummaryResponse`
+
+Same top-level fields (`query`, `results`, `total_results`, `status`, `engine_outcomes`). Each item
+carries `title`, `url`, `description`, `engines`, `published_date` and `retrieved_at` with the same
+semantics as above, and no content-extraction fields.
+
+```json
+{
+  "query": "model context protocol",
+  "results": [
+    {
+      "title": "Model Context Protocol",
+      "url": "https://modelcontextprotocol.io",
+      "description": "An open protocol for LLM context.",
+      "engines": ["DDGS"],
+      "published_date": "2026-12-01",
+      "retrieved_at": "2026-12-17T07:00:00+00:00"
+    }
+  ],
+  "total_results": 1,
+  "status": "success",
+  "engine_outcomes": [
+    {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+  ]
 }
 ```
 
@@ -98,36 +197,50 @@ Success example:
 | `word_count` | integer | Whitespace-token count of `content` |
 | `retrieved_at` | string | ISO-8601 UTC fetch time |
 
-Success example:
-
-```json
-{
-  "url": "https://modelcontextprotocol.io",
-  "content": "The Model Context Protocol (MCP) is an open standard ...",
-  "word_count": 204,
-  "retrieved_at": "2026-12-16T07:00:00+00:00"
-}
-```
-
 ## Errors
 
 A **tool-execution** failure sets `isError` on the result and returns `structuredContent.error` with
-`{ "code": string, "message": string, "details"?: object }`. `content[0].text` remains a human-readable
-message. Branch on `isError` first, then read `error.code` - never the text.
+`{ "error": { "code": string, "message": string, "details"?: object } }`.
 
-> [!WARNING]
-> Not every `isError` carries an `error` object. Framework-level failures (a missing or invalid argument,
-> or an unknown tool name passed to `call_tool`) are returned by FastMCP with `isError` but **no**
-> `structuredContent`. Guard for a missing `error` object before indexing `["error"]["code"]`.
+Branch on `isError` first, then read `error.code` — never the text. Service Kit v0.4.1 normalizes
+framework tool-execution failures too, so invalid arguments and unknown tool names carry the same
+envelope. Failures outside tool execution (malformed JSON-RPC, transport-level rejections) may still
+surface as protocol errors rather than tool results.
 
-| Code | Meaning |
-| --- | --- |
-| `url_not_allowed` | The requested URL failed the safety guard (scheme/host not allowed). |
-| `search_failed` | An unexpected error while running the search in `full_web_search` / `get_web_search_summaries`. (A search that simply returns no results - including when every engine errored - is an empty `success`, not `search_failed`.) |
-| `internal_error` | An unexpected failure in `get_single_web_page_content` after a disallowed-URL check. |
-| `output_validation_failed` | Emitted by the Service Kit when a result does not match its advertised `outputSchema`; not produced by this provider's code. |
+| Code | Producer | Meaning / details |
+| --- | --- | --- |
+| `url_not_allowed` | Provider | Single-page URL rejected by the safety guard. Message includes the guard's safe domain reason (`scheme`/`host`), never resolver/OS error text. |
+| `search_failed` | Provider | No applicable search engine succeeded. `details.reason` is `all_engines_failed` or `no_applicable_engine`; `details.engine_outcomes` carries the same `{engine, role, status, result_count}` items as a success response. |
+| `internal_error` | Provider (or kit) | Unexpected service, formatting or boundary-model failure; message is fixed and safe (`Tool '<name>' failed with an internal error`), never raw exception text. |
+| `invalid_arguments` | Service Kit v0.4.1 | Missing/invalid tool arguments. `details` has `tool` and per-field `errors`. |
+| `unknown_tool` | Service Kit v0.4.1 | Unknown tool name (direct or via `call_tool`). |
+| `tool_error` | Service Kit v0.4.1 | A tool raised a FastMCP `ToolError` (not raised by this provider's own code). |
+| `authorization_error` | Service Kit v0.4.1 | Framework authorization rejection, when configured. |
+| `output_validation_failed` | Service Kit v0.4.1 | Provider output did not match the advertised `outputSchema`; `details.structured_content` carries the rejected payload. |
 
-Error example (`get_single_web_page_content` with a disallowed URL):
+Provider error content and structured errors omit raw exception text, tracebacks, upstream bodies and
+secrets (the per-result extraction `error` text above is preserved by design). Provider diagnostic logs
+record tool/engine name, code and exception class names only.
+
+`search_failed` example:
+
+```json
+{
+  "error": {
+    "code": "search_failed",
+    "message": "Search failed: all applicable search engines failed or timed out",
+    "details": {
+      "reason": "all_engines_failed",
+      "engine_outcomes": [
+        {"engine": "BraveAPI", "role": "primary", "status": "error", "result_count": 0},
+        {"engine": "DDGS", "role": "primary", "status": "timeout", "result_count": 0}
+      ]
+    }
+  }
+}
+```
+
+`url_not_allowed` example:
 
 ```json
 { "error": { "code": "url_not_allowed", "message": "URL not allowed: scheme 'file' is not allowed, only http and https" } }

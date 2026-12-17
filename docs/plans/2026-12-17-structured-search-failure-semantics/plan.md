@@ -201,7 +201,7 @@ Deliver as one PR on a feature branch, version 3.0.0; owner tags after review. T
 
 | Phase | Title | Status | Tasks |
 | --- | --- | --- | --- |
-| 01 | Failure semantics, extraction states and contract release | draft | 0/7 |
+| 01 | Failure semantics, extraction states and contract release | in-progress | 10/10 |
 
 ## Decision log
 
