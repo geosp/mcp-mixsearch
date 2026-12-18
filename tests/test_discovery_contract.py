@@ -4,6 +4,8 @@ These tests build the kit server app (``create_mcp_app``), not a bare FastMCP, s
 transform the kit installs and its output validation are exercised.
 """
 
+from pathlib import Path
+
 import pytest
 from fastmcp import Client
 from starlette.testclient import TestClient
@@ -313,7 +315,8 @@ def test_installed_service_kit_version_and_dynamic_middleware_order():
     from mcp_service_kit.validation import OutputValidationMiddleware
 
     assert importlib.metadata.version("mcp-service-kit") == "0.4.1"
-    assert importlib.metadata.version("mcp-mixsearch") == "3.0.0"
+    assert importlib.metadata.version("mcp-mixsearch") == "4.0.0"
+    assert "Version **4.0.0**" in Path("docs/tool-contract.md").read_text()
     for mode in ("eager", "dynamic"):
         middleware = _make_app(mode).middleware
         assert isinstance(middleware[0], ErrorNormalizationMiddleware)

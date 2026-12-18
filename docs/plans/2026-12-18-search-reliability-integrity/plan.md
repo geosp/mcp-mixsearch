@@ -278,9 +278,9 @@ Deliver on `feat/30-search-reliability-integrity` in three reviewed phases with 
 
 | Phase | Title | Status | Tasks |
 | --- | --- | --- | --- |
-| 01 | Search reliability, diagnostics, URL integrity and request correlation | draft | 0/11 |
-| 02 | Extraction integrity and content-type routing | draft | 0/8 |
-| 03 | Contract release 4.0.0, verification and live repeat research | draft | 0/6 |
+| 01 | Search reliability, diagnostics, URL integrity and request correlation | in-progress | 11/11 |
+| 02 | Extraction integrity and content-type routing | in-progress | 8/8 |
+| 03 | Contract release 4.0.0, verification and live repeat research | in-progress | 6/6 |
 
 ## Decision log
 
