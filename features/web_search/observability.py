@@ -3,6 +3,7 @@
 import logging
 import re
 import secrets
+import traceback
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Iterator, Optional
@@ -11,7 +12,7 @@ from urllib.parse import urlsplit
 _request_id: ContextVar[Optional[str]] = ContextVar("request_id", default=None)
 _result_index: ContextVar[Optional[int]] = ContextVar("result_index", default=None)
 
-_URL_RE = re.compile(r"https?://[^\s'\"<>]+")
+_URL_RE = re.compile(r"https?://[^\s'\"<>]+|//[a-z0-9.-]+\.[a-z]{2,}[^\s'\"<>]*")
 
 
 def new_request_id() -> str:
@@ -79,7 +80,7 @@ def _redact_urls(text: str) -> str:
 
 
 class _ThirdPartyRedactionFilter(logging.Filter):
-    """Redact URL query/path details from primp/ddgs records without changing their level."""
+    """Redact URL query/path details from third-party log messages and tracebacks."""
 
     _prefixes = ("primp", "ddgs", "httpx", "httpcore")
 
@@ -90,6 +91,16 @@ class _ThirdPartyRedactionFilter(logging.Filter):
                 message = record.getMessage()
             except Exception:
                 message = str(record.msg)
+            if record.exc_info:
+                try:
+                    traceback_text = "".join(traceback.format_exception(*record.exc_info))
+                except Exception:
+                    traceback_text = str(record.exc_info[1])
+                message = f"{message}\n{_redact_urls(traceback_text)}"
+                record.exc_info = None
+                record.exc_text = None
+            if record.stack_info:
+                record.stack_info = _redact_urls(record.stack_info)
             record.msg = _redact_urls(message)
             record.args = ()
         return True

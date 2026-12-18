@@ -331,7 +331,10 @@ class ContentExtractor:
                 if not content:
                     body = await page.evaluate("() => document.body ? document.body.innerText : ''")
                     if isinstance(body, str):
-                        content = body.strip()
+                        candidate = body.strip()
+                        if candidate and not is_meaningful_content(candidate):
+                            raise ExtractionError("blocked")
+                        content = candidate
             except PlaywrightTimeoutError as exc:
                 raise ExtractionError("timeout") from exc
             except PlaywrightError as exc:

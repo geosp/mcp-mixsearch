@@ -1,5 +1,7 @@
 """Shared block/consent marker vocabulary for search engines and extraction."""
 
+from typing import Any
+
 from bs4 import BeautifulSoup
 
 SHORT_PAGE_CHARS = 2000
@@ -31,6 +33,17 @@ BLOCKED_PAGE_SELECTORS = (
     ".cf-browser-verification",
     "form[action*='challenge']",
 )
+SEARCH_ENGINE_BLOCKED_SELECTORS = (
+    "#anomaly-form",
+    ".anomaly-modal",
+    ".anomaly-form",
+    ".captcha",
+    "#captcha",
+    "[class*='anomaly']",
+    "[class*='captcha']",
+    "[id*='anomaly']",
+    "[id*='captcha']",
+) + BLOCKED_PAGE_SELECTORS
 CONSENT_SELECTORS = (
     "#onetrust-consent-sdk",
     ".cookie-consent",
@@ -75,10 +88,20 @@ def html_looks_blocked(html: str) -> bool:
     soup = BeautifulSoup(html or "", "lxml")
     for tag in soup(["script", "style"]):
         tag.decompose()
-    _remove_consent_elements(soup)
     if soup.select(", ".join(BLOCKED_PAGE_SELECTORS)):
         return True
-    return short_text_looks_blocked(soup.get_text(" ", strip=True))
+    container = soup.body or soup
+    consent_elements: list[Any] = []
+    for selector in CONSENT_SELECTORS:
+        consent_elements.extend(container.select(selector))
+    if not consent_elements:
+        return short_text_looks_blocked(container.get_text(" ", strip=True))
+    for element in consent_elements:
+        element.decompose()
+    remaining = container.get_text(" ", strip=True)
+    if not remaining.strip():
+        return True  # consent-only page
+    return short_text_looks_blocked(remaining)
 
 
 def html_looks_like_shell(html: str) -> bool:

@@ -12,7 +12,7 @@ import html
 import logging
 import re
 from typing import Any, Callable, Dict, List, Protocol
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -27,7 +27,7 @@ from ddgs.exceptions import (
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from .block_markers import (
-    BLOCKED_PAGE_SELECTORS,
+    SEARCH_ENGINE_BLOCKED_SELECTORS,
     page_text_looks_blocked,
 )
 from .browser import BrowserManager
@@ -290,13 +290,10 @@ class BraveBrowserEngine:
         return _classify_empty_page(body_text, blocked_dom=bool(blocked))
 
 
-def unwrap_ddg_redirect(href: str) -> str:
-    """Return the target of a DuckDuckGo //duckduckgo.com/l/?uddg=... redirect link"""
-    parts = urlsplit(href)
-    if parts.path.startswith("/l/"):
-        target = parse_qs(parts.query).get("uddg")
-        if target:
-            return target[0]
+def _preserve_ddg_redirect(href: str) -> str:
+    """Keep DuckDuckGo redirect URLs intact for centralized resolver validation."""
+    if href.startswith("//"):
+        return "https:" + href
     return href
 
 
@@ -317,7 +314,7 @@ def parse_ddg_html(page: str, limit: int) -> List[SearchResult]:
             results.append(
                 SearchResult(
                     title=title_el.get_text().strip(),
-                    url=unwrap_ddg_redirect(str(title_el["href"])),
+                    url=_preserve_ddg_redirect(str(title_el["href"])),
                     description=snippet_el.get_text().strip(),
                 )
             )
@@ -327,7 +324,7 @@ def parse_ddg_html(page: str, limit: int) -> List[SearchResult]:
         return results
 
     page_text = soup.get_text(" ", strip=True)
-    blocked_dom = bool(soup.select(", ".join(BLOCKED_PAGE_SELECTORS)))
+    blocked_dom = bool(soup.select(", ".join(SEARCH_ENGINE_BLOCKED_SELECTORS)))
     no_results_dom = bool(soup.select(", ".join(NO_RESULTS_SELECTORS)))
     if result_nodes and not no_results_dom and not blocked_dom:
         if _page_has_blocked_text(page_text):

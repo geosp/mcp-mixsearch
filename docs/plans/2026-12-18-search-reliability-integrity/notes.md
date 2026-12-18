@@ -362,3 +362,30 @@ the conservative heuristic reduce results until the parser is fixed.
 | Request IDs / stage durations / redaction / result_index / third-party logs | `test_search_reliability.py::test_request_id_context_isolation`, `test_third_party_logs_suppressed_and_redacted`, `test_tool_text_footer...`; `test_extraction_integrity.py::test_extraction_stage_logs_correlate_and_redact` |
 | Retry/backoff/Retry-After/deadline/shared provider | `test_search_reliability.py::test_parse_retry_after...`, `test_classify_engine_error...`, retry tests; `test_engines.py` ddgs exception mapping |
 | Direct vs dynamic stdio/HTTP protocol parity | `test_protocol_compliance.py` all scenarios including extraction blocked/json/single-page; `test_discovery_contract.py`; `test_contract_doc_examples.py` |
+
+## Final PR #31 review remediation (2026-12-18)
+
+- F1: malformed URL parsing (`https://[invalid`, invalid/out-of-range ports) is converted to
+  `UnsafeURLError` in `ProviderURLResolver`; result rows are isolated in `_run_engine`/`_resolve_rows`
+  so malformed rows never escape through `asyncio.gather`. Missing/invalid rows are excluded from
+  results and outcomes report accepted counts/`invalid_result` accurately. Tests cover mixed rows,
+  multiple engines and both search tool interfaces.
+- F2: consent-only detection now compares body content before/after consent-element removal; a
+  consent-only `.consent-wall` page is `blocked`, legitimate article+banner pages remain success, and
+  browser `innerText` fallback is checked with `is_meaningful_content` so challenge/consent text is
+  never returned as success. HTTP and browser paths have regression tests.
+- F3: DuckDuckGo HTML parsing preserves redirect wrapper URLs rather than unwrapping them in the
+  engine; `ProviderURLResolver` is the single authoritative wrapper/provenance validator and guards
+  redirect targets with `URLGuard` without issuing destination requests. Private DDG targets are
+  dropped, legitimate redirects resolve, and canonical dedup/provenance tests remain green.
+- F4: third-party log redaction now sanitizes `record.exc_info` tracebacks (and stack info) in addition
+  to messages/args; `primp`, `ddgs`/`ddgs.*`, `httpx` and `httpcore` namespaces are suppressed at INFO
+  and URL-redacted at WARNING/ERROR with synthetic-secret regression tests.
+- F5: actual `playwright.async_api.TimeoutError` class (and DDGS-wrapped timeout classes) map to
+  `timeout`/`retryable: false`; fallback timeout attempts are never retried (single-attempt test).
+- F6: provider-specific anti-bot selectors (`#anomaly-form`, `.anomaly-modal`, `.anomaly-form`,
+  `#captcha`, etc.) are restored as `SEARCH_ENGINE_BLOCKED_SELECTORS` for search engines while general
+  webpage extraction keeps narrow challenge selectors; genuine no-results pages remain empty.
+
+The 4.0.0 contract is unchanged. Service Kit remains 0.4.1. Remaining documented limitations: upstream
+`ddgs` parser issue draft not filed; provider variability in live repeat; DNS rebinding caveat.

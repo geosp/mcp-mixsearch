@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import httpx
 from fake_useragent import UserAgent
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from config import WebSearchConfig
 
@@ -131,7 +132,7 @@ def classify_engine_error(exc: BaseException) -> _EngineErrorInfo:
             return _EngineErrorInfo("http_error", False, status)
         return _EngineErrorInfo("unexpected_response", False, status)
     if isinstance(exc, _EngineRaisedTimeout) or isinstance(
-        exc, (TimeoutError, asyncio.TimeoutError)
+        exc, (TimeoutError, asyncio.TimeoutError, PlaywrightTimeoutError)
     ):
         return _EngineErrorInfo("timeout", False)
     if isinstance(exc, httpx.TimeoutException):
@@ -440,7 +441,11 @@ class WebSearchService:
             return [], False
         selected: List[SearchResult] = []
         for result in rows:
-            if probe_budget is not None and self.resolver.needs_network_probe(result.url):
+            try:
+                needs_probe = self.resolver.needs_network_probe(result.url)
+            except Exception:
+                continue
+            if probe_budget is not None and needs_probe:
                 if probe_budget[0] <= 0:
                     continue
                 probe_budget[0] -= 1

@@ -468,3 +468,54 @@ async def test_modern_spa_shells_fall_back_to_browser(guard, shell):
         )
     assert "robot uprising" in content
     assert browser.pages_opened == 1
+
+
+async def test_consent_only_http_page_is_blocked_without_browser(guard):
+    body = (
+        "<html><body><div class='consent-wall'>Accept all cookies to continue</div></body></html>"
+    )
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=body),
+        guard,
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/consent"
+            )
+    assert exc_info.value.error_code == "blocked"
+    assert browser.pages_opened == 0
+
+
+async def test_consent_only_browser_page_is_blocked(guard):
+    consent = (
+        "<html><body><div class='consent-wall'>Accept all cookies to continue</div></body></html>"
+    )
+    browser = FakeBrowser(FakePage(html=consent))
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=SHELL),
+        guard,
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/consent"
+            )
+    assert exc_info.value.error_code == "blocked"
+    assert browser.pages_opened == 1
+
+
+async def test_browser_inner_text_consent_fallback_is_blocked(guard):
+    browser = FakeBrowser(
+        FakePage(
+            html="<html><body></body></html>", evaluate_result="Accept all cookies to continue"
+        )
+    )
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=SHELL),
+        guard,
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/consent"
+            )
+    assert exc_info.value.error_code == "blocked"

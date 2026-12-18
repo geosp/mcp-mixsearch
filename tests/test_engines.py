@@ -11,7 +11,6 @@ from features.web_search.engines import (
     convert_ddgs_result,
     parse_ddg_html,
     strip_tags,
-    unwrap_ddg_redirect,
 )
 from features.web_search.filters import SearchFilters
 from features.web_search.models import (
@@ -201,17 +200,17 @@ DDG_HTML = """
 """
 
 
-def test_parse_ddg_html_unwraps_redirects_and_skips_incomplete():
+def test_parse_ddg_html_preserves_redirect_wrapper_and_skips_incomplete():
     results = parse_ddg_html(DDG_HTML, limit=10)
     assert [(r.title, r.url, r.description) for r in results] == [
-        ("Example A", "https://example.com/a?x=1", "Snippet A"),
+        (
+            "Example A",
+            "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa%3Fx%3D1&rut=abc",
+            "Snippet A",
+        ),
         ("Example B", "https://example.org/b", "Snippet B"),
     ]
     assert len(parse_ddg_html(DDG_HTML, limit=1)) == 1
-
-
-def test_unwrap_ddg_redirect_leaves_plain_links():
-    assert unwrap_ddg_redirect("https://example.org/b") == "https://example.org/b"
 
 
 async def test_duckduckgo_html_engine(guard):
@@ -428,3 +427,23 @@ async def test_ddgs_no_results_exception_returns_empty():
 def test_no_results_page_mentioning_captcha_is_empty_not_blocked():
     page = "<html><body>No results found for captcha</body></html>"
     assert parse_ddg_html(page, 5) == []
+
+
+@pytest.mark.parametrize(
+    "selector",
+    ["id='anomaly-form'", "class='anomaly-modal'", "class='anomaly-form'", "id='captcha'"],
+)
+def test_provider_specific_anti_bot_selector_detected_without_phrase(selector):
+    page = f"<html><body><div {selector}></div></body></html>"
+    with pytest.raises(SearchEngineBlockedError):
+        parse_ddg_html(page, 5)
+
+
+async def test_ddgs_wrapped_ratelimit_exception_maps_to_rate_limited():
+    class BrokenDDGS:
+        def text(self, query, **kwargs):
+            raise DDGSException(RatelimitException("backend throttled"))
+
+    engine = DdgsEngine(ddgs_factory=lambda: BrokenDDGS())
+    with pytest.raises(SearchEngineRateLimitError):
+        await engine.search("q", SearchFilters())

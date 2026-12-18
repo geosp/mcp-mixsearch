@@ -16,7 +16,7 @@ import logging
 import socket
 import time
 from typing import Awaitable, Callable, Dict, List, Optional, Tuple
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import SplitResult, parse_qs, urljoin, urlsplit
 
 import httpx
 from playwright.async_api import Route
@@ -168,8 +168,22 @@ class ProviderURLResolver:
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self.relative_origins = dict(relative_origins or RELATIVE_PROVIDER_ORIGINS)
 
+    def _validated_parts(self, url: str) -> SplitResult:
+        try:
+            parts = urlsplit(url)
+            scheme = parts.scheme.lower()
+            host = parts.hostname
+            port = parts.port
+        except (ValueError, TypeError, UnicodeError) as exc:
+            raise UnsafeURLError("result URL is malformed") from exc
+        if scheme not in ALLOWED_SCHEMES or not host:
+            raise UnsafeURLError("result URL is not an allowed absolute http(s) URL")
+        if port is not None and not (1 <= port <= 65535):
+            raise UnsafeURLError("result URL has an invalid port")
+        return parts
+
     def _unwrap_uddg(self, url: str) -> Optional[str]:
-        parts = urlsplit(url)
+        parts = self._validated_parts(url)
         if not parts.path.startswith("/l/"):
             return None
         if (parts.hostname or "").lower() != "duckduckgo.com":
@@ -178,9 +192,7 @@ class ProviderURLResolver:
         if not target or not target[0].strip():
             raise UnsafeURLError("redirect wrapper has no target")
         candidate = target[0].strip()
-        target_parts = urlsplit(candidate)
-        if target_parts.scheme.lower() not in ALLOWED_SCHEMES or not target_parts.hostname:
-            raise UnsafeURLError("redirect target is not an absolute http(s) URL")
+        self._validated_parts(candidate)
         return candidate
 
     def _prepare(self, url: object) -> "tuple[str, bool, bool]":
@@ -191,38 +203,38 @@ class ProviderURLResolver:
         if not raw or any(ch.isspace() for ch in raw):
             raise UnsafeURLError("result URL is malformed")
 
-        parts = urlsplit(raw)
-        scheme = parts.scheme.lower()
-        if scheme in ALLOWED_SCHEMES and parts.hostname:
-            unwrapped = self._unwrap_uddg(raw)
-            if unwrapped is not None:
-                return unwrapped, False, True
-            if (parts.hostname or "").lower() == "duckduckgo.com" and parts.path.startswith("/l/"):
-                raise UnsafeURLError("redirect wrapper has no target")
-            if (
-                parts.path.startswith("/go/v1/")
-                and (parts.hostname or "").lower() == "search.brave.com"
-            ):
-                return raw, True, True
-            return raw, False, False
-
-        if not scheme and not parts.netloc and raw.startswith("/") and not raw.startswith("//"):
+        if raw.startswith("/") and not raw.startswith("//"):
             for prefix, origin in self.relative_origins.items():
                 if raw.startswith(prefix):
                     candidate = origin.rstrip("/") + raw
+                    self._validated_parts(candidate)
                     unwrapped = self._unwrap_uddg(candidate)
                     if unwrapped is not None:
                         return unwrapped, False, True
                     return candidate, True, True
-        raise UnsafeURLError("result URL is not an allowed absolute http(s) URL")
+            raise UnsafeURLError("result URL is not an allowed absolute http(s) URL")
+
+        parts = self._validated_parts(raw)
+        unwrapped = self._unwrap_uddg(raw)
+        if unwrapped is not None:
+            return unwrapped, False, True
+        if (parts.hostname or "").lower() == "duckduckgo.com" and parts.path.startswith("/l/"):
+            raise UnsafeURLError("redirect wrapper has no target")
+        if (
+            parts.path.startswith("/go/v1/")
+            and (parts.hostname or "").lower() == "search.brave.com"
+        ):
+            return raw, True, True
+        return raw, False, False
 
     def _is_provider_redirect_url(self, url: str) -> bool:
-        parts = urlsplit(url)
-        if parts.scheme.lower() not in ALLOWED_SCHEMES or not parts.hostname:
+        try:
+            parts = self._validated_parts(url)
+        except UnsafeURLError:
             return False
         host = (parts.hostname or "").lower()
         for prefix, origin in self.relative_origins.items():
-            origin_host = (urlsplit(origin).hostname or "").lower()
+            origin_host = (self._validated_parts(origin).hostname or "").lower()
             if host == origin_host and parts.path.startswith(prefix):
                 return True
         return False
@@ -231,7 +243,7 @@ class ProviderURLResolver:
         try:
             _, needs_probe, _ = self._prepare(url)
             return needs_probe
-        except UnsafeURLError:
+        except (UnsafeURLError, ValueError, TypeError):
             return False
 
     async def resolve(self, url: object) -> str:
@@ -266,9 +278,7 @@ class ProviderURLResolver:
                 if not location:
                     raise UnsafeURLError("redirect response has no location")
                 next_url = str(urljoin(current, location))
-                parts = urlsplit(next_url)
-                if parts.scheme.lower() not in ALLOWED_SCHEMES or not parts.hostname:
-                    raise UnsafeURLError("redirect location is not an absolute http(s) URL")
+                self._validated_parts(next_url)
                 if not self._is_provider_redirect_url(next_url):
                     await self._guard.check(next_url)
                     return next_url

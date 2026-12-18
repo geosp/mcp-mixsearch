@@ -284,4 +284,10 @@ Deliver on `feat/30-search-reliability-integrity` in three reviewed phases with 
 
 ## Decision log
 
-<!-- Empty until a post-approval change. -->
+- 2026-12-18 · Final PR #31 review remediation (F1-F6): reject malformed URLs per row without
+  terminating searches; make `ProviderURLResolver` the authoritative DuckDuckGo/provider redirect
+  validator (verify target with URLGuard, stop at external Location without destination requests);
+  per-engine probe budgets; consent-only blocking with legitimate content+banner success and
+  provider-specific search-engine marker selectors separated from webpage selectors; Playwright and
+  DDGS-wrapped timeouts classified non-retryable; third-party `httpx`/`httpcore` logs suppressed and
+  exception tracebacks URL-redacted. Contract stays 4.0.0; Service Kit stays 0.4.1.

@@ -1,6 +1,7 @@
 """Phase 01 search reliability, diagnostics, URL integrity and request correlation tests."""
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
@@ -651,3 +652,190 @@ async def test_relative_probe_budget_is_per_engine_not_shared():
     assert outcomes["a"]["result_count"] == 5
     assert outcomes["b"]["status"] == "success"
     assert outcomes["b"]["result_count"] == 3
+
+
+async def test_malformed_urls_are_isolated_without_terminating_search():
+    from fastmcp import Client, FastMCP
+
+    from features.web_search.tool import register_tool
+
+    class MixedEngine:
+        name = "mixed"
+        supported_sources = frozenset({"web"})
+
+        async def search(self, query, filters):
+            return [
+                _result("bad-ipv6", "https://[invalid"),
+                _result("bad-port", "https://example.com:badport/a"),
+                _result("port-out-of-range", "https://example.com:99999/a"),
+                _result("good", "https://good.example/a"),
+            ]
+
+    class GoodEngine:
+        name = "goodengine"
+        supported_sources = frozenset({"web"})
+
+        async def search(self, query, filters):
+            return [_result("other-good", "https://other-good.example/a")]
+
+    service = _service([MixedEngine(), GoodEngine()])
+    mcp = FastMCP("test")
+    register_tool(mcp, service)
+    try:
+        async with Client(mcp) as client:
+            for tool_name in ("full_web_search", "get_web_search_summaries"):
+                args = {"query": "q", "limit": 5}
+                if tool_name == "full_web_search":
+                    args["include_content"] = False
+                result = await client.call_tool(tool_name, args, raise_on_error=False)
+                assert not result.is_error
+                payload = result.structured_content
+                urls = [item["url"] for item in payload["results"]]
+                assert set(urls) == {
+                    "https://good.example/a",
+                    "https://other-good.example/a",
+                }
+                assert all("invalid" not in u and "badport" not in u for u in urls)
+                outcomes = {o["engine"]: o for o in payload["engine_outcomes"]}
+                assert outcomes["mixed"]["status"] == "success"
+                assert outcomes["mixed"]["result_count"] == 1
+                assert outcomes["goodengine"]["status"] == "success"
+    finally:
+        await service.aclose()
+
+
+async def test_all_malformed_engine_rows_report_invalid_result_and_preserve_other_engine():
+    class BadEngine:
+        name = "bad"
+        supported_sources = frozenset({"web"})
+
+        async def search(self, query, filters):
+            return [_result("bad", "https://[invalid")]
+
+    service = _service([BadEngine(), FakeEngine("good", [_result("kept")])])
+    try:
+        result = await service.search_summaries("q", SearchFilters(limit=5))
+    finally:
+        await service.aclose()
+    assert result["status"] == "partial"
+    assert [r["title"] for r in result["results"]] == ["kept"]
+    outcomes = {o["engine"]: o for o in result["engine_outcomes"]}
+    assert (outcomes["bad"]["status"], outcomes["bad"]["error_code"]) == ("error", "invalid_result")
+    assert outcomes["good"]["status"] == "success"
+
+
+async def test_resolver_rejects_malformed_urls_without_raising(guard):
+    from features.web_search.url_safety import ProviderURLResolver, UnsafeURLError
+
+    async with mock_client(lambda request: httpx.Response(404), guard) as client:
+        resolver = ProviderURLResolver(client, guard)
+        for malformed in (
+            "https://[invalid",
+            "https://example.com:badport/a",
+            "https://example.com:99999/a",
+        ):
+            assert resolver.needs_network_probe(malformed) is False
+            with pytest.raises(UnsafeURLError):
+                await resolver.resolve(malformed)
+
+
+async def test_ddg_redirect_provenance_and_private_target_rejection(guard):
+    from features.web_search.engines import parse_ddg_html
+    from features.web_search.url_safety import ProviderURLResolver, UnsafeURLError
+
+    page = """
+    <div class="result"><h2 class="result__title">
+      <a href="//duckduckgo.com/l/?uddg=http%3A%2F%2Fintranet.internal%2Fsecret">Private</a>
+    </h2><a class="result__snippet">S</a></div>
+    <div class="result"><h2 class="result__title">
+      <a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fok">Public</a>
+    </h2><a class="result__snippet">S</a></div>
+    """
+    parsed = parse_ddg_html(page, 10)
+    assert parsed[0].url.startswith("https://duckduckgo.com/l/?uddg=")
+    assert parsed[1].url.startswith("https://duckduckgo.com/l/?uddg=")
+
+    def handler(request):
+        raise AssertionError("DDG redirect unwrap must not fetch destination")
+
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard)
+        with pytest.raises(UnsafeURLError):
+            await resolver.resolve(parsed[0].url)
+        assert await resolver.resolve(parsed[1].url) == "https://example.com/ok"
+
+
+async def test_ddg_redirect_private_row_dropped_and_public_duplicates_fuse(guard):
+    from features.web_search.engines import parse_ddg_html
+
+    page = """
+    <div class="result"><h2 class="result__title">
+      <a href="//duckduckgo.com/l/?uddg=http%3A%2F%2Fintranet.internal%2Fsecret">Private</a>
+    </h2><a class="result__snippet">S</a></div>
+    """
+    private_results = parse_ddg_html(page, 10)
+    public_results = parse_ddg_html(
+        '<div class="result"><h2 class="result__title">'
+        '<a href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fshared">Public</a>'
+        '</h2><a class="result__snippet">S</a></div>',
+        10,
+    )
+    other = [_result("other", "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fshared")]
+    service = _service(
+        [FakeEngine("ddgs", private_results + public_results), FakeEngine("other", other)]
+    )
+    try:
+        result = await service.search_summaries("q", SearchFilters(limit=5))
+    finally:
+        await service.aclose()
+    assert result["status"] == "success"
+    assert [r["url"] for r in result["results"]] == ["https://example.com/shared"]
+    assert result["results"][0]["engines"] == ["ddgs", "other"]
+    assert "intranet.internal" not in json.dumps(result)
+
+
+async def test_third_party_exception_tracebacks_are_redacted(caplog):
+    loggers = [
+        logging.getLogger("primp"),
+        logging.getLogger("ddgs.ddgs"),
+        logging.getLogger("httpx"),
+        logging.getLogger("httpcore"),
+    ]
+    caplog.set_level(logging.INFO)
+    configure_third_party_logging()
+    secret_url = "https://user:pass@secret.example/private/path?token=SECRET-TB"
+    try:
+        raise RuntimeError(f"request failed for {secret_url}")
+    except RuntimeError:
+        for logger in loggers:
+            logger.exception("provider failed for %s", secret_url)
+            logger.error("ordinary %s", secret_url)
+            logger.warning("traceback test", exc_info=True)
+    assert "SECRET-TB" not in caplog.text
+    assert "user:pass" not in caplog.text
+    assert "/private/path" not in caplog.text
+    assert "token=" not in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert "https://secret.example" in caplog.text
+
+
+async def test_playwright_timeout_is_non_retryable_and_fallback_runs_once():
+    from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
+    info = classify_engine_error(PlaywrightTimeoutError("timed out"))
+    assert (info.error_code, info.retryable) == ("timeout", False)
+
+    primary = FakeEngine("primary", [])
+    fallback = FakeEngine(
+        "Brave", error=PlaywrightTimeoutError("timed out"), supported_sources={"web"}
+    )
+    service = _service([primary], fallback_engine=fallback, timeout=1.0)
+    try:
+        result = await service.search_summaries("q", SearchFilters(limit=5))
+    finally:
+        await service.aclose()
+    assert fallback.calls == 1
+    outcomes = {o["engine"]: o for o in result["engine_outcomes"]}
+    assert outcomes["Brave"]["status"] == "error"
+    assert outcomes["Brave"]["error_code"] == "timeout"
+    assert outcomes["Brave"]["retryable"] is False
