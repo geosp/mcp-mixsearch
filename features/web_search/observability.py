@@ -12,7 +12,10 @@ from urllib.parse import urlsplit
 _request_id: ContextVar[Optional[str]] = ContextVar("request_id", default=None)
 _result_index: ContextVar[Optional[int]] = ContextVar("result_index", default=None)
 
-_URL_RE = re.compile(r"https?://[^\s'\"<>]+|//[a-z0-9.-]+\.[a-z]{2,}[^\s'\"<>]*", re.IGNORECASE)
+_URL_RE = re.compile(
+    r"https?://[^\s'\"<>]+|//(?:[^\s'\"<>/@]+@)?(?:\[[0-9a-fA-F:]+\]|\d{1,3}(?:\.\d{1,3}){3}|localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[^\s'\"<>]*)",
+    re.IGNORECASE,
+)
 
 
 def new_request_id() -> str:

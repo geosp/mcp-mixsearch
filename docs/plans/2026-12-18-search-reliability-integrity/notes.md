@@ -408,3 +408,19 @@ The 4.0.0 contract is unchanged. Service Kit remains 0.4.1. Remaining documented
   and strips comments before trafilatura.
 - Third-party URL redaction is case-insensitive for `HTTP(S)://` and protocol-relative URLs; docs now
   match behavior (`url` non-empty public, proxy parity apart from per-call fields, XHTML/XML/SVG rules).
+
+## Final3 hardening addendum
+
+- `_has_unsafe_chars` now rejects Unicode categories C (Cc/Cf/Cs/Co/Cn) in addition to whitespace;
+  `URLGuard` and `ProviderURLResolver` use strict `idna.encode(uts46=False, std3_rules=True)` host
+  validation and reject leading/trailing whitespace/newlines instead of trimming; URL encoding/IDNA
+  errors in HTTP fetch map to `UnsafeURLError` (single-page `url_not_allowed`), and malformed
+  `Location` headers are wrapped as `UnsafeURLError`.
+- Protocol-relative URL redaction now handles optional userinfo, IPv4, bracketed IPv6, `localhost`
+  and single-label hosts, case-insensitively; synthetic protocol-relative/IP/localhost secrets are
+  tested in messages and tracebacks.
+- Tool failure logs include `duration_ms` on search failures, single-page extraction errors and
+  internal-error paths, matching success-path latency logging.
+- Browser context/manager `PlaywrightError` maps to `fetch_failed`; Brave API malformed JSON/shape
+  and DDGS non-dict rows raise non-retryable `SearchEngineUnexpectedResponseError`; docs/examples
+  updated for single-page error codes and proxy/url/routing wording; demo limitation wording fixed.

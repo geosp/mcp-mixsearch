@@ -495,6 +495,33 @@
           "upstream_status": 403
         }
       }
+    },
+    "fetch_failed": {
+      "error": {
+        "code": "fetch_failed",
+        "message": "Could not fetch page content",
+        "details": {
+          "request_id": "req-example"
+        }
+      }
+    },
+    "timeout": {
+      "error": {
+        "code": "timeout",
+        "message": "Content extraction timed out",
+        "details": {
+          "request_id": "req-example"
+        }
+      }
+    },
+    "extraction_failed": {
+      "error": {
+        "code": "extraction_failed",
+        "message": "Could not extract page content",
+        "details": {
+          "request_id": "req-example"
+        }
+      }
     }
   }
 }

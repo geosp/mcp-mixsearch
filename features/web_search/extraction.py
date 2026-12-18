@@ -45,7 +45,7 @@ def classify_extraction_error(exc: BaseException) -> ExtractionErrorCode:
         return exc.error_code
     if isinstance(exc, (TimeoutError, httpx.TimeoutException, PlaywrightTimeoutError)):
         return "timeout"
-    if isinstance(exc, (httpx.HTTPError, OSError)):
+    if isinstance(exc, (httpx.HTTPError, OSError, PlaywrightError)):
         return "fetch_failed"
     return "extraction_failed"
 
@@ -187,6 +187,10 @@ class ContentExtractor:
         fetch_started = time.monotonic()
         try:
             response = await self._http.get(url, headers={"User-Agent": self._user_agent()})
+        except UnsafeURLError:
+            raise
+        except (httpx.InvalidURL, UnicodeError, ValueError) as exc:
+            raise UnsafeURLError("URL is malformed") from exc
         except (httpx.TimeoutException, TimeoutError) as exc:
             logger.warning(
                 "extraction http fetch failed: request_id=%s result_index=%s url=%s code=timeout duration_ms=%.1f",

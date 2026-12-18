@@ -447,3 +447,29 @@ async def test_ddgs_wrapped_ratelimit_exception_maps_to_rate_limited():
     engine = DdgsEngine(ddgs_factory=lambda: BrokenDDGS())
     with pytest.raises(SearchEngineRateLimitError):
         await engine.search("q", SearchFilters())
+
+
+async def test_brave_api_malformed_json_or_shape_is_unexpected_response(guard):
+    from features.web_search.engines import BraveApiEngine
+
+    class Handler:
+        pass
+
+    for response in (
+        httpx.Response(200, content=b"{bad", headers={"content-type": "application/json"}),
+        httpx.Response(200, json={"web": []}),
+        httpx.Response(200, json={"web": {"results": "bad"}}),
+    ):
+        async with mock_client(lambda request, response=response: response, guard) as client:
+            with pytest.raises(SearchEngineUnexpectedResponseError):
+                await BraveApiEngine("key", client).search("q", SearchFilters())
+
+
+async def test_ddgs_non_dict_rows_are_unexpected_response():
+    class BadDDGS:
+        def text(self, query, **kwargs):
+            return ["not-a-dict"]
+
+    engine = DdgsEngine(ddgs_factory=lambda: BadDDGS())
+    with pytest.raises(SearchEngineUnexpectedResponseError):
+        await engine.search("q", SearchFilters())

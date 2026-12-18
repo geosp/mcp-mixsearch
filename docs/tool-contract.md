@@ -2,7 +2,7 @@
 
 Version **4.0.0** (Service Kit `v0.4.1`). Every web-search tool advertises a typed `outputSchema` and
 returns native `structuredContent`, alongside the human-readable Markdown in `content[0].text`
-(unchanged for successful searches). Programmatic clients branch on `isError`, read a
+(per-result lines unchanged; successful search Markdown appends the diagnostics footer described below). Programmatic clients branch on `isError`, read a
 machine-readable error code, and validate success payloads against the advertised schema without
 parsing Markdown. Examples live in
 [`examples/tool-contract-examples.json`](examples/tool-contract-examples.json) and tests validate each
@@ -466,7 +466,11 @@ surface as protocol errors rather than tool results.
 
 | Code | Producer | Meaning / details |
 | --- | --- | --- |
-| `url_not_allowed` | Provider | Single-page URL rejected by the safety guard. Message includes the guard's safe domain reason (`scheme`/`host`), never resolver/OS error text; `details.request_id` present. |
+| `url_not_allowed` | Provider | Single-page URL rejected by the safety guard (including malformed/control/IDNA-invalid/private URLs). Message includes the guard's safe domain reason, never resolver/OS error text; `details.request_id` present. |
+| `extraction_blocked` | Provider | Single-page blocked/challenge/consent extraction (`upstream_status` when observed). |
+| `fetch_failed` | Provider | Single-page extraction fetch/network failure (including browser Playwright errors); fixed message, `details.request_id`. |
+| `timeout` | Provider | Single-page extraction timeout; fixed message, `details.request_id`. |
+| `extraction_failed` | Provider | Single-page extraction parse/content failure; fixed message, `details.request_id`. |
 | `search_failed` | Provider | No applicable search engine succeeded. `details.reason` is `all_engines_failed` or `no_applicable_engine`; `details.engine_outcomes` carries outcomes with `error_code`/`retryable`/`upstream_status`; `details.fallback` and `details.request_id` are present. |
 | `internal_error` | Provider (or kit) | Unexpected service, formatting or boundary-model failure; fixed safe message (`Tool '<name>' failed with an internal error`) and `details.request_id` for provider errors, never raw exception text. |
 | `invalid_arguments` | Service Kit v0.4.1 | Missing/invalid tool arguments. `details` has `tool` and per-field `errors`. |

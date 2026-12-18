@@ -70,15 +70,17 @@ def _log_failure(
     code: str,
     exc: BaseException,
     request_id: Optional[str] = None,
+    duration_ms: float = 0.0,
 ) -> None:
     """Log a provider failure with only safe identifiers and exception class names."""
     log = logger.error if code == "internal_error" else logger.warning
     log(
-        "MCP tool %r failed: code=%s exceptions=%s request_id=%s",
+        "MCP tool %r failed: code=%s exceptions=%s request_id=%s duration_ms=%.1f",
         tool_name,
         code,
         exception_class_chain(exc),
         request_id or "none",
+        duration_ms,
     )
 
 
@@ -195,15 +197,22 @@ async def _call_full_web_search(
         try:
             details = _search_failure_details(exc, request_id)
         except Exception as detail_exc:
-            _log_failure("full_web_search", "internal_error", detail_exc, request_id)
+            _log_failure(
+                "full_web_search",
+                "internal_error",
+                detail_exc,
+                request_id,
+                (time.monotonic() - started) * 1000,
+            )
             return _internal_error("full_web_search", request_id)
         message = str(exc)
         logger.warning(
-            "MCP tool %r failed: code=%s exceptions=%s request_id=%s",
+            "MCP tool %r failed: code=%s exceptions=%s request_id=%s duration_ms=%.1f",
             "full_web_search",
             "search_failed",
             exception_class_chain(exc),
             request_id,
+            (time.monotonic() - started) * 1000,
         )
         return error_envelope(
             "search_failed",
@@ -212,7 +221,13 @@ async def _call_full_web_search(
             text=_provider_error_text("search_failed", message, details),
         )
     except Exception as exc:
-        _log_failure("full_web_search", "internal_error", exc, request_id)
+        _log_failure(
+            "full_web_search",
+            "internal_error",
+            exc,
+            request_id,
+            (time.monotonic() - started) * 1000,
+        )
         return _internal_error("full_web_search", request_id)
     result["request_id"] = request_id
 
@@ -235,7 +250,13 @@ async def _call_full_web_search(
     try:
         response = build_search_response(result, request_id=request_id)
     except Exception as exc:
-        _log_failure("full_web_search", "internal_error", exc, request_id)
+        _log_failure(
+            "full_web_search",
+            "internal_error",
+            exc,
+            request_id,
+            (time.monotonic() - started) * 1000,
+        )
         return _internal_error("full_web_search", request_id)
     logger.info(
         "MCP tool full_web_search completed: request_id=%s status=%s results=%d duration_ms=%.1f",
@@ -274,14 +295,21 @@ async def _call_summaries(
         try:
             details = _search_failure_details(exc, request_id)
         except Exception as detail_exc:
-            _log_failure("get_web_search_summaries", "internal_error", detail_exc, request_id)
+            _log_failure(
+                "get_web_search_summaries",
+                "internal_error",
+                detail_exc,
+                request_id,
+                (time.monotonic() - started) * 1000,
+            )
             return _internal_error("get_web_search_summaries", request_id)
         logger.warning(
-            "MCP tool %r failed: code=%s exceptions=%s request_id=%s",
+            "MCP tool %r failed: code=%s exceptions=%s request_id=%s duration_ms=%.1f",
             "get_web_search_summaries",
             "search_failed",
             exception_class_chain(exc),
             request_id,
+            (time.monotonic() - started) * 1000,
         )
         return error_envelope(
             "search_failed",
@@ -290,7 +318,13 @@ async def _call_summaries(
             text=_provider_error_text("search_failed", str(exc), details),
         )
     except Exception as exc:
-        _log_failure("get_web_search_summaries", "internal_error", exc, request_id)
+        _log_failure(
+            "get_web_search_summaries",
+            "internal_error",
+            exc,
+            request_id,
+            (time.monotonic() - started) * 1000,
+        )
         return _internal_error("get_web_search_summaries", request_id)
     result["request_id"] = request_id
 
@@ -307,7 +341,13 @@ async def _call_summaries(
     try:
         response = build_summary_response(result, request_id=request_id)
     except Exception as exc:
-        _log_failure("get_web_search_summaries", "internal_error", exc, request_id)
+        _log_failure(
+            "get_web_search_summaries",
+            "internal_error",
+            exc,
+            request_id,
+            (time.monotonic() - started) * 1000,
+        )
         return _internal_error("get_web_search_summaries", request_id)
     logger.info(
         "MCP tool get_web_search_summaries completed: request_id=%s status=%s results=%d duration_ms=%.1f",
@@ -339,9 +379,10 @@ async def _call_single_page(
     except UnsafeURLError as exc:
         details: Dict[str, Any] = {"request_id": request_id}
         logger.warning(
-            "MCP tool %r failed: code=url_not_allowed request_id=%s",
+            "MCP tool %r failed: code=url_not_allowed request_id=%s duration_ms=%.1f",
             "get_single_web_page_content",
             request_id,
+            (time.monotonic() - started) * 1000,
         )
         message = f"URL not allowed: {exc}"
         return error_envelope(
@@ -362,10 +403,11 @@ async def _call_single_page(
             if upstream_status is not None:
                 error_details["upstream_status"] = upstream_status
             logger.warning(
-                "MCP tool %r failed: code=%s request_id=%s",
+                "MCP tool %r failed: code=%s request_id=%s duration_ms=%.1f",
                 "get_single_web_page_content",
                 provider_code,
                 request_id,
+                (time.monotonic() - started) * 1000,
             )
             return error_envelope(
                 provider_code,
@@ -373,7 +415,13 @@ async def _call_single_page(
                 error_details,
                 text=_provider_error_text(provider_code, message, error_details),
             )
-        _log_failure("get_single_web_page_content", "internal_error", exc, request_id)
+        _log_failure(
+            "get_single_web_page_content",
+            "internal_error",
+            exc,
+            request_id,
+            (time.monotonic() - started) * 1000,
+        )
         return _internal_error("get_single_web_page_content", request_id)
 
     page = build_page_content(url, content, request_id=request_id)

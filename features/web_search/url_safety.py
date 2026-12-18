@@ -15,10 +15,12 @@ import ipaddress
 import logging
 import socket
 import time
+import unicodedata
 from typing import Awaitable, Callable, Dict, List, Optional, Tuple
 from urllib.parse import SplitResult, parse_qs, urljoin, urlsplit
 
 import httpx
+import idna
 from playwright.async_api import Route
 
 logger = logging.getLogger(__name__)
@@ -38,20 +40,18 @@ class UnsafeURLError(ValueError):
 
 
 def _has_unsafe_chars(value: str) -> bool:
-    return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+    return any(ch.isspace() or unicodedata.category(ch).startswith("C") for ch in value)
 
 
 def _validate_host_value(host: str) -> None:
     try:
-        import ipaddress as _ip
-
-        _ip.ip_address(host)
+        ipaddress.ip_address(host)
         return
     except ValueError:
         pass
     try:
-        host.encode("idna")
-    except (UnicodeError, ValueError) as exc:
+        idna.encode(host, uts46=False, std3_rules=True)
+    except (idna.IDNAError, UnicodeError, ValueError) as exc:
         raise UnsafeURLError("URL has an invalid host") from exc
 
 
@@ -207,13 +207,7 @@ class ProviderURLResolver:
             raise UnsafeURLError("result URL is not an allowed absolute http(s) URL")
         if port is not None and not (1 <= port <= 65535):
             raise UnsafeURLError("result URL has an invalid port")
-        try:
-            ipaddress.ip_address(host)
-        except ValueError:
-            try:
-                host.encode("idna")
-            except (UnicodeError, ValueError) as exc:
-                raise UnsafeURLError("result URL has an invalid host") from exc
+        _validate_host_value(host)
         return parts
 
     def _unwrap_uddg(self, url: str) -> Optional[str]:
@@ -233,8 +227,8 @@ class ProviderURLResolver:
         """Return (candidate_url, needs_redirect_probe, is_provider_redirect)."""
         if not isinstance(url, str):
             raise UnsafeURLError("result URL is not a string")
-        raw = url.strip()
-        if not raw or any(ch.isspace() for ch in raw) or _has_unsafe_chars(raw):
+        raw = url
+        if not raw or _has_unsafe_chars(raw):
             raise UnsafeURLError("result URL is malformed")
 
         if raw.startswith("/") and not raw.startswith("//"):
@@ -320,7 +314,10 @@ class ProviderURLResolver:
             if 300 <= status < 400:
                 if not location:
                     raise UnsafeURLError("redirect response has no location")
-                next_url = str(urljoin(candidate, location))
+                try:
+                    next_url = str(urljoin(candidate, location))
+                except (ValueError, UnicodeError) as exc:
+                    raise UnsafeURLError("redirect target is malformed") from exc
                 self._validated_parts(next_url)
                 if not self._is_provider_redirect_url(next_url):
                     await self._guard.check(next_url)

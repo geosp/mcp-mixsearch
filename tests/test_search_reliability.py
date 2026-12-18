@@ -672,6 +672,11 @@ async def test_malformed_urls_are_isolated_without_terminating_search():
                 _result("control", "https://example.com/\x00bad"),
                 _result("newline", "https://example.com/\nbad"),
                 _result("idna", "https://" + "a" * 70 + ".com/bad"),
+                _result("format", "https://exa\u200bmple.com/path"),
+                _result("surrogate", "https://example.com/\ud800"),
+                _result("c1", "https://example.com/\x80"),
+                _result("punycode", "https://xn--a.com/"),
+                _result("soft-hyphen", "https://exa\xadmple.com/"),
                 _result("good", "https://good.example/a"),
             ]
 
@@ -741,6 +746,13 @@ async def test_resolver_rejects_malformed_urls_without_raising(guard):
             "https://example.com/\x00bad",
             "https://example.com/\nbad",
             "https://" + "a" * 70 + ".com/bad",
+            "https://exa\u200bmple.com/path",
+            "https://example.com/\ud800",
+            "https://example.com/\x80",
+            "https://xn--a.com/",
+            "https://exa\xadmple.com/",
+            "https://example.com/\n",
+            "https://example.com/ ",
         ):
             assert resolver.needs_network_probe(malformed) is False
             with pytest.raises(UnsafeURLError):
@@ -809,23 +821,31 @@ async def test_third_party_exception_tracebacks_are_redacted(caplog):
         logging.getLogger("httpx"),
         logging.getLogger("httpcore"),
     ]
-    caplog.set_level(logging.INFO)
+    caplog.set_level(logging.CRITICAL, logger="unrelated")
+    caplog.set_level(logging.DEBUG)
     configure_third_party_logging()
     secret_url = (
         "HTTPS://user:pass@secret.example/private/path?token=SECRET-TB "
         "//SECRET.EXAMPLE/private?token=SECRET-PROTO"
     )
+    proto_secrets = (
+        "//user:pass@secret.example/private?token=SECRET-PROTO-USERINFO "
+        "//10.0.0.5/private?token=SECRET-PROTO-IP "
+        "//localhost/private?token=SECRET-PROTO-LOCAL"
+    )
     try:
-        raise RuntimeError(f"request failed for {secret_url}")
+        raise RuntimeError(f"request failed for {secret_url} {proto_secrets}")
     except RuntimeError:
         for logger in loggers:
-            logger.exception("provider failed for %s", secret_url)
-            logger.error("ordinary %s", secret_url)
+            logger.exception("provider failed for %s %s", secret_url, proto_secrets)
+            logger.error("ordinary %s %s", secret_url, proto_secrets)
             logger.warning("traceback test", exc_info=True)
-    assert "SECRET-TB" not in caplog.text and "SECRET-PROTO" not in caplog.text
+    assert "SECRET" not in caplog.text
     assert "user:pass" not in caplog.text
-    assert "/private/path" not in caplog.text
+    assert "/private" not in caplog.text
     assert "token=" not in caplog.text
+    assert "10.0.0.5" not in caplog.text
+    assert "localhost" not in caplog.text
     assert "RuntimeError" in caplog.text
     assert "https://secret.example" in caplog.text
 
@@ -944,3 +964,53 @@ async def test_concurrent_tool_calls_have_distinct_correlated_request_ids(caplog
     assert len(set(ids)) == 2
     for request_id in ids:
         assert f"request_id={request_id}" in caplog.text
+
+
+async def test_resolver_rejects_malformed_redirect_location(guard):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"location": "http://[invalid"})
+
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=2)
+        with pytest.raises(UnsafeURLError):
+            await resolver.resolve("/go/v1/start")
+
+
+async def test_tool_failure_logs_include_request_id_and_duration(caplog):
+    from fastmcp import Client, FastMCP
+
+    from features.web_search.tool import register_tool
+
+    broken = FakeEngine("Broken", error=RuntimeError("secret detail"))
+    service = _service([broken])
+    mcp = FastMCP("test")
+    register_tool(mcp, service)
+    caplog.set_level(logging.INFO)
+    try:
+        async with Client(mcp) as client:
+            full = await client.call_tool(
+                "full_web_search", {"query": "q", "limit": 1}, raise_on_error=False
+            )
+            summaries = await client.call_tool(
+                "get_web_search_summaries", {"query": "q"}, raise_on_error=False
+            )
+            single = await client.call_tool(
+                "get_single_web_page_content",
+                {"url": "file:///etc/passwd"},
+                raise_on_error=False,
+            )
+    finally:
+        await service.aclose()
+    assert full.is_error and summaries.is_error and single.is_error
+    for tool_name in ("full_web_search", "get_web_search_summaries"):
+        import re
+
+        match = re.search(
+            rf"MCP tool '{tool_name}' failed: code=search_failed .*request_id=[0-9a-f]+ duration_ms=[0-9.]+",
+            caplog.text,
+        )
+        assert match, caplog.text
+    assert re.search(
+        r"MCP tool 'get_single_web_page_content' failed: code=url_not_allowed request_id=[0-9a-f]+ duration_ms=[0-9.]+",
+        caplog.text,
+    )

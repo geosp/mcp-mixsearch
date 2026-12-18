@@ -130,8 +130,9 @@ retryability diagnostics.
 
 ## Limitations
 
-- Live results depend on external providers; outcomes differ across runs (AT-SPI DDGS dynamic
-  `invalid_result` vs eager `success`/`empty`; Who-T eager total provider failure vs dynamic success).
+- Live results depend on external providers; outcomes differ across runs (e.g. AT-SPI DDGS
+  success/empty/invalid_result and rate-limited DuckDuckGo/fallback attempts were observed across
+  runs; latest recorded runs are above).
 - No local 4.0.0 Docker image digest exists until the owner builds after merge.
 - DDGS can still return rows that evade the conservative merged-row predicate; rejected merged rows
   reduce results until the upstream parser issue is fixed (draft in plan notes, not yet filed).

@@ -119,9 +119,33 @@ class BraveApiEngine:
             headers={"Accept": "application/json", "X-Subscription-Token": self._api_key},
         )
         response.raise_for_status()
-        data = response.json()
-
-        items = data.get("results", []) if is_news else data.get("web", {}).get("results", [])
+        try:
+            data = response.json()
+        except (ValueError, TypeError) as exc:
+            raise SearchEngineUnexpectedResponseError(
+                "brave api returned malformed json", upstream_status=response.status_code
+            ) from exc
+        if not isinstance(data, dict):
+            raise SearchEngineUnexpectedResponseError(
+                "brave api returned an unexpected payload", upstream_status=response.status_code
+            )
+        if is_news:
+            raw_items = data.get("results", [])
+        else:
+            web = data.get("web", {})
+            if web is None:
+                web = {}
+            if not isinstance(web, dict):
+                raise SearchEngineUnexpectedResponseError(
+                    "brave api returned an unexpected web payload",
+                    upstream_status=response.status_code,
+                )
+            raw_items = web.get("results", [])
+        if not isinstance(raw_items, list) or any(not isinstance(item, dict) for item in raw_items):
+            raise SearchEngineUnexpectedResponseError(
+                "brave api returned malformed items", upstream_status=response.status_code
+            )
+        items = raw_items
         return [
             SearchResult(
                 title=strip_tags(item.get("title", "")),
@@ -198,6 +222,10 @@ class DdgsEngine:
             if isinstance(inner, httpx.HTTPStatusError) and inner.response.status_code == 429:
                 raise SearchEngineRateLimitError("ddgs rate limited", upstream_status=429) from exc
             raise SearchEngineExecutionError("ddgs execution failed") from exc
+        if not isinstance(raw_results, list) or any(
+            not isinstance(item, dict) for item in raw_results
+        ):
+            raise SearchEngineUnexpectedResponseError("ddgs returned malformed result rows")
         return [convert_ddgs_result(item, method) for item in raw_results]
 
 

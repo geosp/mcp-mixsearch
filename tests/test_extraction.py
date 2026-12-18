@@ -622,6 +622,14 @@ async def test_svg_xml_is_binary_failure_not_raw_text(guard):
     assert browser.pages_opened == 0
 
 
+def test_playwright_error_classified_fetch_failed():
+    from playwright.async_api import Error as PlaywrightError
+
+    from features.web_search.extraction import classify_extraction_error
+
+    assert classify_extraction_error(PlaywrightError("browser failed")) == "fetch_failed"
+
+
 async def test_browser_parser_failure_is_classified_extraction_failed(guard, monkeypatch):
     from features.web_search import extraction as extraction_module
 

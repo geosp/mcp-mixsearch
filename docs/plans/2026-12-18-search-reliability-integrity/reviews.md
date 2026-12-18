@@ -217,3 +217,18 @@ Report: [raw/impl-review-pr31-03-final2-full-diff.md](../../reviews/2026-12-18-s
 | F5 | Major | Browser parser failures escaped as ValueError/internal_error instead of `extraction_failed`. | fixed: browser fallback wraps unexpected exceptions as `ExtractionError(classify_extraction_error(exc))`; browser parser-failure test added; fallback log includes `result_index` |
 | F6 | Major | Third-party traceback redaction was case-sensitive (`HTTPS://`, uppercase protocol-relative leaked). | fixed: case-insensitive URL regex; synthetic uppercase/protocol-relative secret test added |
 | F7 | Nit | Browser failure log omitted `result_index`; HTML sniff missed fragments/comments; docs stale url/proxy/XML wording; protocol service_crash/footer/concurrent request-id coverage gaps. | fixed: log fields, fragment/comment sniff + comment stripping, docs updated, protocol service_crash partial and footer assertions added, concurrent tool request-id log test added |
+
+## 2026-12-18 · impl-review · PR #31 full diff · round 5 · passed
+Final fresh full-diff reviewer (HEAD `041aa02`) ✅
+Report: [raw/impl-review-pr31-04-final3-full-diff.md](../../reviews/2026-12-18-search-reliability-integrity/raw/impl-review-pr31-04-final3-full-diff.md)
+
+| ID | Severity | Finding | Resolution |
+| --- | --- | --- | --- |
+| M1 | Major | Unicode format/C1/surrogate chars, IDNA-mapped and invalid-punycode hosts passed URL guard/resolver; trailing newline stripped; malformed URLs advertised or became internal_error. | fixed: reject Unicode C categories/whitespace without trimming, strict IDNA validation in guard/resolver, wrap URL encoding errors as UnsafeURLError; tests cover Unicode/punycode/surrogate/C1/trailing whitespace across guard, resolver and both tool interfaces |
+| M2 | Major | Protocol-relative redaction missed userinfo/IP/localhost hosts. | fixed: broadened regex with optional userinfo, IPv4/IPv6/localhost hosts; synthetic protocol-relative secret tests in messages/tracebacks |
+| M3 | Major | Tool failure logs omitted duration_ms on search/single-page/internal-error paths. | fixed: `_log_failure` and direct tool warnings include elapsed duration_ms; caplog test asserts request_id + duration_ms on failure paths |
+| N1 | Nit | Malformed Location header escaped as raw ValueError from urljoin. | fixed: urljoin URL errors become UnsafeURLError; regression test added |
+| N2 | Nit | Browser context/manager PlaywrightError mapped to extraction_failed. | fixed: classify_extraction_error maps PlaywrightError to fetch_failed; test added |
+| N3 | Nit | Brave API malformed JSON/shape and DDGS non-dict rows became retryable execution_failed. | fixed: engines raise SearchEngineUnexpectedResponseError (non-retryable) with tests |
+| N4 | Nit | Demo limitation contradicted recorded Who-T eager partial result. | fixed: demo limitations now match recorded observations |
+| N5 | Nit | Docs/examples stale proxy wording, single-page error code table coverage and result url wording. | fixed: tool-contract url/proxy/error rows, examples JSON single-page error examples, compatibility routing wording updated |
