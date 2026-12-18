@@ -36,6 +36,7 @@ from .models import (
     EngineOutcome,
     EngineRole,
     FallbackDecision,
+    SearchEngineUnexpectedResponseError,
     SearchExecutionError,
     SearchResult,
     SearchStatus,
@@ -59,6 +60,7 @@ URL_RESOLUTION_MAX_HOPS = 5
 RETRY_MAX_ATTEMPTS = 2
 RETRY_BASE_DELAY_SECONDS = 0.5
 RETRY_MAX_DELAY_SECONDS = 5.0
+MIN_RETRY_ATTEMPT_SECONDS = 0.05
 PREVIEW_CHARS = 500
 ALL_SOURCES = frozenset(SOURCES)
 
@@ -122,7 +124,7 @@ def classify_engine_error(exc: BaseException) -> _EngineErrorInfo:
         if status in (401, 403):
             return _EngineErrorInfo("blocked", False, status)
         if status == 408:
-            return _EngineErrorInfo("timeout", False, status)
+            return _EngineErrorInfo("http_error", True, status, retry_after)
         if status >= 500:
             return _EngineErrorInfo("http_error", True, status, retry_after)
         if status >= 400:
@@ -347,10 +349,18 @@ class WebSearchService:
         Returns results, response status, outcomes, and the fallback decision.
         """
         request_id = current_request_id()
+        probe_budget = [filters.limit]
         runs = list(
             await asyncio.gather(
                 *[
-                    self._run_engine(engine, "primary", query, filters, self.engine_timeout)
+                    self._run_engine(
+                        engine,
+                        "primary",
+                        query,
+                        filters,
+                        self.engine_timeout,
+                        probe_budget=probe_budget,
+                    )
                     for engine in self.engines
                 ]
             )
@@ -383,6 +393,7 @@ class WebSearchService:
                 query,
                 filters,
                 FALLBACK_TIMEOUT_SECONDS,
+                probe_budget=probe_budget,
             )
             outcomes.append(outcome)
             lists.append((outcome.engine, results))
@@ -425,11 +436,28 @@ class WebSearchService:
             return FallbackDecision(engine.name, "not_needed", "results_at_limit")
         return FallbackDecision(engine.name, "attempted", "results_below_limit")
 
-    async def _resolve_rows(self, rows: List[SearchResult]) -> Tuple[List[SearchResult], bool]:
+    async def _resolve_rows(
+        self, rows: List[SearchResult], probe_budget: Optional[List[int]] = None
+    ) -> Tuple[List[SearchResult], bool]:
         if not rows:
             return [], False
-        tasks = [asyncio.create_task(self._resolve_one(result)) for result in rows]
-        done, pending = await asyncio.wait(tasks, timeout=self.url_resolution_timeout)
+        selected: List[SearchResult] = []
+        for result in rows:
+            if probe_budget is not None and self.resolver.needs_network_probe(result.url):
+                if probe_budget[0] <= 0:
+                    continue
+                probe_budget[0] -= 1
+            selected.append(result)
+        if not selected:
+            return [], False
+        tasks = [asyncio.create_task(self._resolve_one(result)) for result in selected]
+        try:
+            done, pending = await asyncio.wait(tasks, timeout=self.url_resolution_timeout)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
         saw_timeout = bool(pending)
         for task in pending:
             task.cancel()
@@ -437,7 +465,9 @@ class WebSearchService:
             await asyncio.gather(*pending, return_exceptions=True)
         accepted: List[SearchResult] = []
         for task in tasks:
-            if task not in done or task.cancelled():
+            if task in pending or task.cancelled():
+                continue
+            if task not in done:
                 continue
             exc = task.exception()
             if exc is not None:
@@ -469,6 +499,7 @@ class WebSearchService:
         query: str,
         filters: SearchFilters,
         timeout: float,
+        probe_budget: Optional[List[int]] = None,
     ) -> Tuple[EngineOutcome, List[SearchResult]]:
         """Run one engine under retry/deadline/resolution bounds and record its outcome."""
         request_id = current_request_id()
@@ -511,7 +542,7 @@ class WebSearchService:
             try:
                 candidate = await asyncio.wait_for(search_once(), remaining)
                 if not isinstance(candidate, list):
-                    raise TypeError("engine returned non-list results")
+                    raise SearchEngineUnexpectedResponseError("engine returned non-list results")
                 results = candidate
                 break
             except TimeoutError:
@@ -556,7 +587,7 @@ class WebSearchService:
                         )
                     )
                     remaining_after = deadline - time.monotonic()
-                    if delay < remaining_after:
+                    if delay + MIN_RETRY_ATTEMPT_SECONDS <= remaining_after:
                         logger.info(
                             "Retrying search engine %s in %.2fs: request_id=%s next_attempt=%d",
                             engine.name,
@@ -612,7 +643,9 @@ class WebSearchService:
 
         valid_rows, rejected_reasons = validate_rows(results)
         resolution_start = time.monotonic()
-        accepted, resolution_timeout = await self._resolve_rows(valid_rows)
+        accepted, resolution_timeout = await self._resolve_rows(
+            valid_rows, probe_budget=probe_budget
+        )
         resolution_ms = (time.monotonic() - resolution_start) * 1000
         rejected_count = len(rejected_reasons) + (len(valid_rows) - len(accepted))
         logger.info(

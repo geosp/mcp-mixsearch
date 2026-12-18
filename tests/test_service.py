@@ -743,7 +743,7 @@ async def test_engine_returning_non_list_is_error_outcome_not_internal_error(gua
         ("badreturn", "error"),
         ("good", "success"),
     ]
-    assert "badreturn failed: TypeError" in caplog.text
+    assert "badreturn failed: SearchEngineUnexpectedResponseError" in caplog.text
 
 
 async def test_engine_raising_timeout_error_is_error_not_provider_timeout(guard, caplog):

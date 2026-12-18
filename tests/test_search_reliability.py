@@ -123,7 +123,7 @@ def test_classify_engine_error_maps_statuses_and_retryability():
         503,
     )
     timeout = classify_engine_error(http_error(408))
-    assert (timeout.error_code, timeout.retryable) == ("timeout", False)
+    assert (timeout.error_code, timeout.retryable) == ("http_error", True)
     network = classify_engine_error(httpx.ConnectError("no route"))
     assert (network.error_code, network.retryable) == ("network_error", True)
     domain_block = classify_engine_error(SearchEngineBlockedError("blocked"))
@@ -271,6 +271,9 @@ class FakeResolver:
         self.fail_urls = fail_urls or set()
         self.calls = []
 
+    def needs_network_probe(self, url: object) -> bool:
+        return False
+
     async def resolve(self, url: str) -> str:
         self.calls.append(url)
         delay = self.delays.get(url, 0)
@@ -368,6 +371,43 @@ async def test_resolver_rejects_unlisted_private_and_hop_cap(guard):
             await resolver.resolve("/go/v1/bad")
         with pytest.raises(UnsafeURLError):
             await resolver.resolve("file:///etc/passwd")
+
+
+async def test_resolver_guards_uddg_redirect_targets_and_only_unwraps_duckduckgo(guard):
+    async with mock_client(lambda request: httpx.Response(200), guard) as client:
+        resolver = ProviderURLResolver(client, guard)
+        with pytest.raises(UnsafeURLError):
+            await resolver.resolve("/l/?uddg=http%3A%2F%2Fintranet.internal%2Fadmin")
+        with pytest.raises(UnsafeURLError):
+            await resolver.resolve("https://duckduckgo.com/l/")
+        # A wrapper path on another host is not treated as a DuckDuckGo wrapper.
+        assert (
+            await resolver.resolve("https://other.example/l/?uddg=https%3A%2F%2Fexample.com%2Fa")
+            == "https://other.example/l/?uddg=https%3A%2F%2Fexample.com%2Fa"
+        )
+
+
+async def test_resolver_hop_cap_bounds_probe_count(guard):
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(302, headers={"location": "/go/v1/next"})
+
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=2)
+        with pytest.raises(UnsafeURLError):
+            await resolver.resolve("/go/v1/start")
+    assert len(calls) <= 2
+
+
+def test_row_validation_rejects_non_result_items_and_safe_identifier_handles_bad_port():
+    from features.web_search.row_validation import validate_rows
+
+    accepted, rejected = validate_rows([None, _result("ok")])
+    assert [r.title for r in accepted] == ["ok"]
+    assert rejected == ["malformed_item"]
+    assert safe_url_identifier("https://example.com:badport/x") == "redacted-url"
 
 
 def test_row_validation_rejects_merged_rows_and_accepts_valid_titles():
@@ -519,4 +559,54 @@ async def test_all_rejected_rows_report_invalid_result():
         "invalid_result",
         0,
     )
+    await service.aclose()
+
+
+def test_inline_snippet_date_is_not_guessed():
+    from features.web_search.engines import convert_ddgs_result
+
+    result = convert_ddgs_result(
+        {"title": "T 2026-01-01", "href": "https://example.com/a", "body": "Published Jan 1, 2026"},
+        "text",
+    )
+    assert result.published_date is None
+
+
+async def test_retries_stop_at_max_attempts_for_shared_provider_failures():
+    class Limited:
+        supported_sources = frozenset({"web"})
+
+        def __init__(self, name):
+            self.name = name
+            self.calls = 0
+
+        async def search(self, query, filters):
+            self.calls += 1
+            raise SearchEngineRateLimitError("limited", upstream_status=429, retry_after_seconds=0)
+
+    ddgs, duck = Limited("ddgs"), Limited("duckduckgo")
+    service = _service([ddgs, duck], timeout=1.0)
+    with pytest.raises(SearchExecutionError) as exc_info:
+        await service.search_summaries("q", SearchFilters(limit=1))
+    assert ddgs.calls == 2 and duck.calls == 2
+    assert [o.error_code for o in exc_info.value.outcomes] == ["rate_limited", "rate_limited"]
+    assert all(o.retryable and o.upstream_status == 429 for o in exc_info.value.outcomes)
+    await service.aclose()
+
+
+async def test_tiny_deadline_skips_retry_and_preserves_rate_limit_diagnostic():
+    class Limited:
+        name = "ddgs"
+        supported_sources = frozenset({"web"})
+        calls = 0
+
+        async def search(self, query, filters):
+            type(self).calls += 1
+            raise SearchEngineRateLimitError("limited", upstream_status=429, retry_after_seconds=0)
+
+    service = _service([Limited()], timeout=0.02)
+    with pytest.raises(SearchExecutionError) as exc_info:
+        await service.search_summaries("q", SearchFilters(limit=1))
+    assert Limited.calls == 1
+    assert exc_info.value.outcomes[0].error_code == "rate_limited"
     await service.aclose()

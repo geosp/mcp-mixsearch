@@ -42,7 +42,8 @@ def validate_rows(
     rejected: List[str] = []
     for result in results:
         if not isinstance(result, SearchResult):
-            raise TypeError("engine returned a non-SearchResult item")
+            rejected.append("malformed_item")
+            continue
         reason = rejection_reason(result)
         if reason is not None:
             rejected.append(reason)

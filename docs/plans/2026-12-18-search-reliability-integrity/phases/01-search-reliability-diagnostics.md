@@ -1,12 +1,12 @@
 ---
 phase: 1
 title: Search reliability, diagnostics, URL integrity and request correlation
-status: in-progress
+status: impl-reviewed
 branch: feat/30-search-reliability-integrity
 base: efe05db977049357dbd8a873fa2e740c552ce283
 delivers: [R1, R2, R3, R4, R8]
 design_review: { status: passed, rounds: 2, last: 2026-12-18 }
-impl_review: { status: none, rounds: 0, last: null }
+impl_review: { status: passed, rounds: 1, last: 2026-12-18 }
 approved: 2026-12-18
 ---
 

@@ -57,16 +57,16 @@ def request_scope(request_id: Optional[str] = None) -> Iterator[str]:
 
 
 def safe_url_identifier(url: str) -> str:
-    """A log-safe URL identifier: scheme and host only, without path/query/fragment/userinfo."""
+    """A log-safe URL identifier."""
     try:
         parts = urlsplit(url)
         scheme = parts.scheme.lower()
         host = (parts.hostname or "").lower()
+        port = parts.port
     except ValueError:
         return "redacted-url"
     if not scheme or not host:
         return "redacted-url"
-    port = parts.port
     if port is not None and not (
         (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
     ):

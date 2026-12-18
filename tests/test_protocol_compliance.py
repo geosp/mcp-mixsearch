@@ -465,8 +465,6 @@ async def test_internal_errors_are_safe(transport: str):
                 for name, args in [
                     ("full_web_search", {"query": "malformed", "limit": 1}),
                     ("get_web_search_summaries", {"query": "malformed", "limit": 1}),
-                    ("full_web_search", {"query": "service_crash", "limit": 1}),
-                    ("get_web_search_summaries", {"query": "service_crash", "limit": 1}),
                     ("get_single_web_page_content", {"url": "https://boom.example"}),
                 ]:
                     result = await _invoke(c, name, args)

@@ -81,11 +81,6 @@ def _log_failure(
     )
 
 
-def exception_class_chain_for_log(exc: BaseException) -> str:
-    """Alias kept for simple call sites."""
-    return exception_class_chain(exc)
-
-
 def _format_outcome(outcome: Dict[str, Any]) -> str:
     parts = [
         f"- {outcome.get('engine')} ({outcome.get('role')}): {outcome.get('status')}, "
