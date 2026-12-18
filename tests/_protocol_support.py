@@ -20,7 +20,7 @@ from config import AppConfig  # noqa: E402
 from features.web_search.extraction import ExtractionError  # noqa: E402
 from features.web_search.models import SearchResult  # noqa: E402
 from features.web_search.service import WebSearchService  # noqa: E402
-from features.web_search.url_safety import URLGuard  # noqa: E402
+from features.web_search.url_safety import UnsafeURLError, URLGuard  # noqa: E402
 from tests.conftest import FakeBrowser, make_resolver, mock_client  # noqa: E402
 
 ARTICLE_HTML = (
@@ -75,7 +75,7 @@ class _ProtocolEngine:
                     )
                 ]
             if query == "blocked":
-                return [_mcp_result("http://intranet.internal/admin")]
+                return [_mcp_result("https://blocked.example/admin")]
             if query == "extract_empty":
                 return [_mcp_result("https://blank.example")]
             if query == "extract_fail":
@@ -117,6 +117,8 @@ class _ControlledExtractor:
     async def extract(self, url: str, max_length: Optional[int] = None) -> str:
         if url.startswith("https://boom.example"):
             raise RuntimeError("secret extractor internal detail")
+        if url.startswith("https://blocked.example"):
+            raise UnsafeURLError("blocked URL fixture")
         if url.startswith("https://blank.example"):
             return ""
         if url.startswith("https://challenge.example"):

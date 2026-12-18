@@ -43,7 +43,7 @@ def test_is_meaningful_content(content, meaningful):
 def test_html_to_text_keeps_main_content_and_drops_boilerplate():
     text = html_to_text(ARTICLE_HTML, "https://example.com/robots")
     assert "robot uprising" in text
-    assert not text.startswith("Home | About")
+    assert "Home | Login | Register" not in text
 
 
 def test_truncate():
@@ -519,3 +519,53 @@ async def test_browser_inner_text_consent_fallback_is_blocked(guard):
                 "https://example.com/consent"
             )
     assert exc_info.value.error_code == "blocked"
+
+
+@pytest.mark.parametrize(
+    "banner",
+    [
+        "<div class='cookie-banner'>Accept all cookies</div>",
+        "<div id='cookie-notice'>Accept all cookies</div>",
+    ],
+)
+async def test_short_content_with_uncommon_consent_banner_is_not_blocked(guard, banner):
+    body = f"<html><body><article><p>Real article content here.</p></article>{banner}</body></html>"
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=body),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/short"
+        )
+    assert "Real article content" in content
+    assert browser.pages_opened == 0
+
+
+async def test_xhtml_challenge_is_blocked_and_xhtml_article_extracts(guard):
+    challenge = "<html><body><p>Enable JavaScript and cookies to continue</p></body></html>"
+    async with mock_client(
+        lambda request: httpx.Response(
+            200, headers={"content-type": "application/xhtml+xml"}, text=challenge
+        ),
+        guard,
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, FakeBrowser(), guard, lambda: "agent").extract(
+                "https://example.com/xhtml"
+            )
+    assert exc_info.value.error_code == "blocked"
+
+    browser = FakeBrowser()
+    article_xhtml = f"<html><body><article><p>{ARTICLE}</p></article></body></html>"
+    async with mock_client(
+        lambda request: httpx.Response(
+            200, headers={"content-type": "application/xhtml+xml"}, text=article_xhtml
+        ),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/xhtml"
+        )
+    assert "robot uprising" in content
+    assert browser.pages_opened == 0

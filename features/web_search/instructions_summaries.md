@@ -17,7 +17,10 @@ Returns:
     Formatted text containing search result summaries (title, URL, description, engines).
     Results are merged from several search engines queried in parallel and ranked by how
     highly and how often the engines list them; the "Engines:" line names the engines that
-    returned each result.
+    returned each result. Markdown appends a diagnostics footer (Status, Engine outcomes with
+    error_code/upstream_status/retryable, Fallback decision, Request ID). Structured output
+    includes required `fallback`, `request_id` and per-engine outcome diagnostics; publication
+    dates are engine-sourced only and null when unknown.
 
 ## Parameter Usage Guidelines
 

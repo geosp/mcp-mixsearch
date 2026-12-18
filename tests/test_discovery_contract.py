@@ -15,6 +15,9 @@ from config import AppConfig
 from features.web_search import schemas
 from features.web_search.models import SearchResult
 from features.web_search.service import WebSearchService
+from features.web_search.url_safety import URLGuard
+
+from .conftest import make_resolver
 
 
 class FakeService:
@@ -125,7 +128,11 @@ def _make_app_real(mode: str):
     config = AppConfig()
     config.server.tool_discovery = mode
     service = server.MixSearchService(config)
-    service.web_search_service = WebSearchService(engines=[_DatedEngine()], fallback_engine=None)  # type: ignore[assignment]
+    service.web_search_service = WebSearchService(
+        guard=URLGuard(resolver=make_resolver({})),
+        engines=[_DatedEngine()],
+        fallback_engine=None,
+    )  # type: ignore[assignment]
     return server.MixSearchServer(config.server, service).create_mcp_app()
 
 

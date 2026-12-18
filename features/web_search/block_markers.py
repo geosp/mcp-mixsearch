@@ -51,6 +51,18 @@ CONSENT_SELECTORS = (
     "[id*='cookie-consent']",
     "[class*='cookie-consent']",
     "[class*='consent-banner']",
+    ".cookie-banner",
+    ".cookie-notice",
+    ".cookie-bar",
+    ".cookie-popup",
+    "#cookie-banner",
+    "#cookie-notice",
+    "[id*='cookie-banner']",
+    "[id*='cookie-notice']",
+    "[class*='cookie-banner']",
+    "[class*='cookie-notice']",
+    ".cc-window",
+    ".cmplz-cookiebanner",
 )
 
 

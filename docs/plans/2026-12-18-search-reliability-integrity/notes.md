@@ -142,7 +142,7 @@ Design:
    `" :: "`) when repeated/long shape; description >4000 chars. Valid multi-separator titles like
    `A - B - C | D` pass. Fixture reproduces the observed five-title merged row (rejected) and documents
    a known residual short-merge shape not catchable without the upstream ddgs parser fix; rejected
-   rows reduce results until upstream fixes it. File/link upstream `ddgs` issue with sanitized fixture;
+   rows reduce results until upstream fixes it. Draft upstream `ddgs` issue with sanitized fixture in notes.md (owner to file; not yet filed);
    no backend change/fork.
 6. Outcome semantics per D1: accepted rows determine `result_count`; safe `rejected_count` logged only;
    all malformed/unsafe rejected → `error`/`invalid_result`; resolution timeout with none accepted →

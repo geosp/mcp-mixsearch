@@ -24,6 +24,8 @@ from features.web_search.service import WebSearchService
 from features.web_search.tool import register_tool
 from features.web_search.url_safety import UnsafeURLError, URLGuard
 
+from .conftest import make_resolver
+
 
 def _app(service):
     mcp = FastMCP("test")
@@ -566,7 +568,8 @@ class ControlledExtractor:
 
 
 async def _real_service(engines, fallback_engine=None):
-    return WebSearchService(engines=engines, fallback_engine=fallback_engine)
+    guard = URLGuard(resolver=make_resolver({}))
+    return WebSearchService(guard=guard, engines=engines, fallback_engine=fallback_engine)
 
 
 async def test_real_service_all_engines_fail_is_search_failed_for_full_and_summaries():

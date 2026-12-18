@@ -668,6 +668,7 @@ async def test_malformed_urls_are_isolated_without_terminating_search():
                 _result("bad-ipv6", "https://[invalid"),
                 _result("bad-port", "https://example.com:badport/a"),
                 _result("port-out-of-range", "https://example.com:99999/a"),
+                _result("private", "http://intranet.internal/secret"),
                 _result("good", "https://good.example/a"),
             ]
 
@@ -696,6 +697,7 @@ async def test_malformed_urls_are_isolated_without_terminating_search():
                     "https://other-good.example/a",
                 }
                 assert all("invalid" not in u and "badport" not in u for u in urls)
+                assert all("intranet.internal" not in u for u in urls)
                 outcomes = {o["engine"]: o for o in payload["engine_outcomes"]}
                 assert outcomes["mixed"]["status"] == "success"
                 assert outcomes["mixed"]["result_count"] == 1
@@ -839,3 +841,41 @@ async def test_playwright_timeout_is_non_retryable_and_fallback_runs_once():
     assert outcomes["Brave"]["status"] == "error"
     assert outcomes["Brave"]["error_code"] == "timeout"
     assert outcomes["Brave"]["retryable"] is False
+
+
+async def test_resolver_rejects_unresolved_provider_redirect_200(guard):
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if request.url.path.endswith("/start"):
+            return httpx.Response(302, headers={"location": "/go/v1/next"})
+        return httpx.Response(200, headers={"content-type": "text/html"}, text="interstitial")
+
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=3)
+        with pytest.raises(UnsafeURLError):
+            await resolver.resolve("/go/v1/start")
+    assert len(calls) <= 2
+
+
+async def test_resolver_unwraps_ddg_location_target_without_fetching_it(guard):
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if request.url.host == "search.brave.com":
+            return httpx.Response(
+                302,
+                headers={
+                    "location": (
+                        "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Ftarget"
+                    )
+                },
+            )
+        raise AssertionError("unexpected destination request")
+
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=2)
+        assert await resolver.resolve("/go/v1/abc") == "https://example.com/target"
+    assert len(calls) == 1

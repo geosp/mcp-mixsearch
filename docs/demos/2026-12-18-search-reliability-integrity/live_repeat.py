@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import time
 from typing import Any, Dict
 
 from fastmcp import Client
@@ -59,9 +60,15 @@ async def run(base_url: str) -> None:
 
         print(json.dumps({"direct_discovery": direct, "tool_names": sorted(tools)}))
         for name, arguments in QUERIES:
+            started = time.monotonic()
             result = await invoke(name, arguments)
+            elapsed_ms = int((time.monotonic() - started) * 1000)
             structured = result.structured_content or {}
-            summary: Dict[str, Any] = {"tool": name, "is_error": result.is_error}
+            summary: Dict[str, Any] = {
+                "tool": name,
+                "is_error": result.is_error,
+                "elapsed_ms": elapsed_ms,
+            }
             if result.is_error:
                 error = structured.get("error", {})
                 details = error.get("details") or {}

@@ -344,12 +344,12 @@ async def test_every_engine_gets_the_same_filters(guard):
 
 
 async def test_search_and_extract_results_include_engines(guard):
-    engine = FakeEngine("cheap", [result("a", url="http://intranet.internal/x")])
+    engine = FakeEngine("cheap", [result("a", url="https://example.com/x")])
     response = await make_service(guard, [engine]).search_and_extract("q", SearchFilters(limit=1))
     assert response["results"][0]["engines"] == ["cheap"]
 
 
-async def test_search_and_extract_marks_blocked_urls_as_errors(guard):
+async def test_private_result_urls_are_rejected_before_advertising(guard):
     article = (
         "<html><body><article><p>"
         + "Readable python content. " * 30
@@ -371,15 +371,9 @@ async def test_search_and_extract_marks_blocked_urls_as_errors(guard):
     )
 
     response = await service.search_and_extract("python", SearchFilters())
-
-    good, blocked = response["results"]
-    assert good["fetch_status"] == "success" and "Readable python content" in good["full_content"]
-    assert good["word_count"] > 0
-    assert blocked["fetch_status"] == "error"
-    assert blocked["error_code"] == "url_not_allowed"
-    assert blocked["error"] == "URL is not allowed by the safety policy"
-    assert "not a public address" not in str(blocked)
-    assert blocked["full_content"] == ""
+    assert [item["title"] for item in response["results"]] == ["python good"]
+    assert response["engine_outcomes"][0]["result_count"] == 1
+    assert "intranet.internal" not in str(response)
 
 
 async def test_include_content_false_reports_not_requested_extraction(guard):
@@ -419,11 +413,19 @@ async def test_empty_extraction_is_reported_as_empty(guard):
 
 
 async def test_extraction_logs_redact_exception_message(guard, caplog):
-    engine = FakeEngine("engine", [result("blocked", url="http://intranet.internal/x")])
+    engine = FakeEngine("engine", [result("blocked", url="https://example.com/redirect")])
     caplog.set_level(logging.WARNING)
-    await make_service(guard, [engine]).search_and_extract("q", SearchFilters())
+    service = make_service(
+        guard,
+        [engine],
+        handler=lambda request: httpx.Response(
+            302, headers={"Location": "http://intranet.internal/secret"}
+        ),
+    )
+    await service.search_and_extract("q", SearchFilters())
     assert "UnsafeURLError" in caplog.text
     assert "not a public address" not in caplog.text
+    assert "intranet.internal" not in caplog.text
 
 
 async def test_extract_single_page_applies_configured_max_length(guard):

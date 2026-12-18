@@ -69,20 +69,26 @@ class URLGuard:
         """
         Raise UnsafeURLError unless url is a public http(s) URL
         """
-        parts = urlsplit(url)
+        try:
+            parts = urlsplit(url)
+        except (ValueError, TypeError, UnicodeError) as exc:
+            raise UnsafeURLError("URL is malformed") from exc
         scheme = parts.scheme.lower()
         if scheme not in ALLOWED_SCHEMES:
             raise UnsafeURLError(
                 f"scheme '{scheme or '(none)'}' is not allowed, only http and https"
             )
-
-        host = parts.hostname
+        try:
+            host = parts.hostname
+            port = parts.port
+        except (ValueError, TypeError) as exc:
+            raise UnsafeURLError("URL is malformed") from exc
         if not host:
             raise UnsafeURLError("URL has no host")
-
+        if port is not None and not (1 <= port <= 65535):
+            raise UnsafeURLError("URL has an invalid port")
         if self.allow_private:
             return
-
         if not await self._is_public_host(host):
             raise UnsafeURLError(f"host '{host}' is not a public address")
 
@@ -250,14 +256,12 @@ class ProviderURLResolver:
         """Return a validated absolute URL or raise UnsafeURLError/URLResolutionTimeout."""
         candidate, needs_probe, provider_redirect = self._prepare(url)
         if not needs_probe:
-            if provider_redirect:
-                await self._guard.check(candidate)
+            await self._guard.check(candidate)
             return candidate
 
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.resolution_timeout_seconds
         current = candidate
-        original = candidate
         for hop in range(self.max_hops):
             remaining = deadline - loop.time()
             if remaining <= 0:
@@ -282,12 +286,21 @@ class ProviderURLResolver:
                 if not self._is_provider_redirect_url(next_url):
                     await self._guard.check(next_url)
                     return next_url
+                next_parts = urlsplit(next_url)
+                if (
+                    next_parts.hostname or ""
+                ).lower() == "duckduckgo.com" and next_parts.path.startswith("/l/"):
+                    target = self._unwrap_uddg(next_url)
+                    if target is None:
+                        raise UnsafeURLError("redirect wrapper has no target")
+                    await self._guard.check(target)
+                    return target
                 if hop >= self.max_hops - 1:
                     raise UnsafeURLError("provider redirect exceeded hop limit")
                 current = next_url
                 continue
             if 200 <= status < 300:
-                if hop == 0 and current == original:
+                if self._is_provider_redirect_url(current):
                     raise UnsafeURLError("provider redirect did not redirect")
                 return current
             raise UnsafeURLError("provider redirect returned an unusable status")

@@ -245,7 +245,7 @@ class ContentExtractor:
 
         if (
             media_type in ("text/plain", "text/markdown", "application/xml", "text/xml")
-            or media_type.endswith("+xml")
+            or (media_type.endswith("+xml") and media_type != "application/xhtml+xml")
             or (media_type.startswith("text/") and media_type != "text/html")
         ):
             logger.info(

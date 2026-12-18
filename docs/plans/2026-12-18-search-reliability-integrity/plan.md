@@ -75,7 +75,8 @@ structured stage durations beyond success-engine elapsed seconds.
 ### Non-goals
 
 - No bypassing provider access controls; no new search providers/APIs; no fork of `ddgs` (upstream
-  issue linked; rejected merged rows reduce results until fixed there).
+  issue draft recorded in notes.md#d3, not yet filed; rejected merged rows reduce results until
+  fixed there).
 - No cross-request circuit breaker/persistent telemetry; no cancelling primaries early (RRF
   agreement/provenance retained).
 - No structured JSON/content-type field in result items; `full_content` stays text.
@@ -272,7 +273,7 @@ Deliver on `feat/30-search-reliability-integrity` in three reviewed phases with 
 - [ADR-0004](../adrs/0004-structured-search-failure-and-extraction-errors.md) — current 3.0.0 failure/extraction contract, superseded by ADR-0005 at close.
 - [Tool contract](../tool-contract.md) and [compatibility](../compatibility.md) — 3.0.0 baseline to update for 4.0.0.
 - Previous plan `2026-12-17-structured-search-failure-semantics` — added structured terms/outcomes/states; this plan extends it.
-- Upstream `ddgs` parser issue — filed during implementation with sanitized fixtures; link recorded in notes.md#d3.
+- Upstream `ddgs` parser issue — sanitized fixture and draft issue body recorded in notes.md#d3; owner to file upstream (not yet filed).
 
 ## Phases
 

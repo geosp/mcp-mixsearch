@@ -268,3 +268,42 @@ async def test_single_page_extraction_codes(handler, expected_code, expected_mes
     assert error["code"] == expected_code
     assert error["message"] == expected_message
     assert "request_id" in error["details"]
+
+
+@pytest.mark.parametrize(
+    "bad_url, expected_fragment",
+    [
+        ("https://[invalid", "URL is malformed"),
+        ("https://example.com:badport/a", "URL is malformed"),
+        ("https://example.com:99999/a", "URL is malformed"),
+    ],
+)
+async def test_single_page_malformed_urls_are_url_not_allowed_not_internal_error(
+    bad_url, expected_fragment
+):
+    guard = URLGuard(resolver=make_resolver({}))
+    client = mock_client(lambda request: httpx.Response(200), guard)
+    service = WebSearchService(
+        WebSearchConfig(brave_api_key=None),
+        guard=guard,
+        http_client=client,
+        browser=FakeBrowser(),
+        engines=[],
+        fallback_engine=None,
+    )
+    mcp = FastMCP("test")
+    register_tool(mcp, service)
+    try:
+        async with Client(mcp) as c:
+            result = await c.call_tool(
+                "get_single_web_page_content",
+                {"url": bad_url},
+                raise_on_error=False,
+            )
+    finally:
+        await service.aclose()
+    assert result.is_error
+    error = result.structured_content["error"]
+    assert error["code"] == "url_not_allowed"
+    assert expected_fragment in error["message"]
+    assert "request_id" in error["details"]
