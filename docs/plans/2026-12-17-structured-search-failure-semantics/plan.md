@@ -153,6 +153,8 @@ Add an `EngineOutcome` dataclass and make `supported_sources` the single engine 
 
 The service raises only the domain `SearchExecutionError` for search execution failure; the tool maps that to `search_failed`, maps other service/internal failures or response-building bugs to safe `internal_error`, keeps `url_not_allowed` with the guard's safe reason, and leaves framework errors to Service Kit v0.4.1's normalizer. Provider logs in service, extraction and tool record engine/tool name, code and exception class names only; all current raw `{e!r}`, `{e}` and `logger.exception` sites are changed. Rejected: one broad `except Exception` (misclassified bugs and leaked raw text) or a local framework normalizer (duplicates the kit).
 
+### D5 · Version as 3.0.0 with explicit migration
+
 Version 3.0.0, dated changelog entry, updated examples and contract guide; note that `mx-knowledge` has no MixSearch adapter code yet and document the required adoption steps. Since no adapter is deployed, the provider ships 3.0.0 as the contract new adapters must target; a consumer built against the merged 2.0.0 contract keeps a pinned pre-merge artifact (the recorded pre-merge `main` image digest/commit, or a `v2.0.0` tag if the owner publishes one before merge) until it migrates. Rejected: 2.1.0 (status/fetch_status changes and all-failure semantics break pinned clients).
 
 ### D6 · Deterministic protocol harness with real service

@@ -587,3 +587,84 @@ async def test_timeout_plus_success_is_partial(guard):
         ("slow", "timeout"),
         ("good", "success"),
     ]
+
+
+async def test_engine_returning_non_list_is_error_outcome_not_internal_error(guard, caplog):
+    class BadReturnEngine:
+        name = "badreturn"
+
+        async def search(self, query, filters):
+            return None
+
+    good = FakeEngine("good", [result("kept")])
+    caplog.set_level(logging.WARNING)
+    summaries = await make_service(guard, [BadReturnEngine(), good]).search_summaries(
+        "q", SearchFilters()
+    )
+    assert summaries["status"] == "partial"
+    assert [r["title"] for r in summaries["results"]] == ["kept"]
+    assert [(o["engine"], o["status"]) for o in summaries["engine_outcomes"]] == [
+        ("badreturn", "error"),
+        ("good", "success"),
+    ]
+    assert "badreturn failed: TypeError" in caplog.text
+
+
+async def test_engine_raising_timeout_error_is_error_not_provider_timeout(guard, caplog):
+    broken = FakeEngine("own-timeout", error=TimeoutError("engine's own timeout"))
+    good = FakeEngine("good", [result("kept")])
+    caplog.set_level(logging.WARNING)
+    summaries = await make_service(guard, [broken, good]).search_summaries("q", SearchFilters())
+    assert summaries["status"] == "partial"
+    assert summaries["engine_outcomes"][0]["status"] == "error"
+    assert "own-timeout failed: _EngineRaisedTimeout->TimeoutError" in caplog.text
+    assert "timed out after" not in caplog.text
+
+
+async def test_broken_extraction_exception_str_still_keeps_search_successful(guard):
+    import httpx
+
+    class BrokenStrError(Exception):
+        def __str__(self):
+            raise RuntimeError("__str__ exploded")
+
+    class BrokenExtractor:
+        async def extract(self, url, max_length=None):
+            raise BrokenStrError()
+
+    article = "<html><body><article><p>" + "extracted words " * 30 + "</p></article></body></html>"
+    engine = FakeEngine("engine", [result("python")])
+    service = make_service(
+        guard, [engine], handler=lambda request: httpx.Response(200, text=article)
+    )
+    service.extractor = BrokenExtractor()
+    response = await service.search_and_extract("python", SearchFilters())
+    item = response["results"][0]
+    assert item["fetch_status"] == "error"
+    assert item["error"] == "BrokenStrError"
+
+
+async def test_unsupported_engine_first_keeps_fusion_ranking_and_provenance(guard):
+    shared = "https://shared.example/"
+    unsupported = FakeEngine(
+        "z-unsupported", error=RuntimeError("must not run"), supported_sources={"web"}
+    )
+    first = FakeEngine(
+        "first", [result("shared", url=shared), result("a only", url="https://a.example")]
+    )
+    second = FakeEngine(
+        "second", [result("shared", url=shared), result("b only", url="https://b.example")]
+    )
+    summaries = await make_service(guard, [unsupported, first, second]).search_summaries(
+        "q", SearchFilters(source="news", limit=5)
+    )
+    assert unsupported.calls == 0
+    assert summaries["status"] == "success"
+    assert [r["title"] for r in summaries["results"]] == ["shared", "a only", "b only"]
+    assert summaries["results"][0]["engines"] == ["first", "second"]
+    assert summaries["engine_outcomes"][0] == {
+        "engine": "z-unsupported",
+        "role": "primary",
+        "status": "unsupported",
+        "result_count": 0,
+    }

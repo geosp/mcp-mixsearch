@@ -124,8 +124,9 @@ controlled extractor wrapper is assigned to `service.extractor` after constructi
 change) and delegates normal extraction to the real `ContentExtractor`, with specific URLs forcing
 internal/empty/error cases. Query strings select scenarios (`q`, `empty`, `partial`, `fail`,
 `fallback`, `blocked`, `malformed`); `malformed` makes a controlled engine return a row with an
-invalid `fetch_status` so boundary-model construction raises and the tool returns safe
-`internal_error`. URLs select single-page error/scenario paths (`https://boom.example/` makes the
+invalid `published_date` (`123`) so boundary-model construction raises and the tool returns safe
+`internal_error`; fusion reconstructs results and resets engine-supplied `fetch_status`, so the
+invalid-type path exercises the same boundary guard. URLs select single-page error/scenario paths (`https://boom.example/` makes the
 controlled extractor raise, yielding `internal_error`; `file://` yields `url_not_allowed`). Real
 `WebSearchService` projects the response, the real extraction path handles extraction states, and
 tool/kit layers supply the wire contract.

@@ -11,6 +11,7 @@ from typing import List, Optional
 import jsonschema
 import pytest
 from fastmcp import Client, FastMCP
+from pydantic import ValidationError
 
 from features.web_search import schemas
 from features.web_search.filters import SOURCES
@@ -98,7 +99,7 @@ async def test_full_search_requires_engine_outcomes_and_status():
         "total_results": 0,
         "status": "empty",
     }
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         schemas.SearchResponse.model_validate(payload)
 
 
@@ -124,16 +125,16 @@ async def test_schema_rejects_undocumented_statuses():
         "status": "success",
         "engine_outcomes": OUTCOMES_OK,
     }
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         schemas.SearchResponse.model_validate({**base, "status": "garbage"})
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         schemas.SearchResponse.model_validate(
             {
                 **base,
                 "results": [{**base["results"][0], "fetch_status": "totally-made-up"}],
             }
         )
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         schemas.SearchResponse.model_validate(
             {
                 **base,
@@ -194,7 +195,7 @@ async def test_extraction_state_consistency_is_enforced():
         {**row, "error": "boom"},
     ]
     for broken in invalid_rows:
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             schemas.SearchResponse.model_validate({**base, "results": [broken]})
 
 
@@ -226,7 +227,12 @@ async def test_search_failure_returns_structured_envelope():
     details = result.structured_content["error"]["details"]
     assert details["reason"] == "all_engines_failed"
     assert details["engine_outcomes"][0]["engine"] == "BraveAPI"
-    assert "engine exploded" not in result.content[0].text
+    assert result.structured_content["error"]["message"] == (
+        "Search failed: all applicable search engines failed or timed out"
+    )
+    assert result.content[0].text == (
+        "Search failed: all applicable search engines failed or timed out"
+    )
 
 
 class UnexpectedService:
@@ -246,14 +252,17 @@ async def test_unexpected_service_exception_is_safe_internal_error(caplog):
         summaries = await client.call_tool(
             "get_web_search_summaries", {"query": "q"}, raise_on_error=False
         )
-    for result in (full, summaries):
+    for result, expected in (
+        (full, "Tool 'full_web_search' failed with an internal error"),
+        (summaries, "Tool 'get_web_search_summaries' failed with an internal error"),
+    ):
         assert result.is_error
-        assert result.structured_content["error"]["code"] == "internal_error"
+        assert result.structured_content == {
+            "error": {"code": "internal_error", "message": expected}
+        }
+        assert result.content[0].text == expected
         assert "secret" not in result.content[0].text
         assert "secret" not in str(result.structured_content)
-        assert (
-            "RuntimeError" in result.content[0].text or "internal error" in result.content[0].text
-        )
     assert (
         "MCP tool 'full_web_search' failed: code=internal_error exceptions=RuntimeError"
         in caplog.text

@@ -48,7 +48,7 @@ successful empty response. Unsupported engines are never counted as a successful
 | --- | --- | --- |
 | `engine` | string | Engine label, e.g. `DDGS`, `BraveAPI`, `Brave` |
 | `role` | `"primary" \| "fallback"` | Config primaries first; fallback appended only when attempted |
-| `status` | `"success" \| "empty" \| "error" \| "timeout" \| "unsupported"` | Engine attempt outcome |
+| `status` | `"success" \| "empty" \| "error" \| "timeout" \| "unsupported"` | Engine attempt outcome; `timeout` means the provider per-engine time limit expired (see below) |
 | `result_count` | integer ≥ 0 | Raw engine results for `success`; `0` for every other status |
 
 Every configured primary appears once in configured order, including `unsupported` engines (which are
@@ -56,6 +56,10 @@ not called). The fallback (the Brave browser engine) is attempted only for a `we
 results are below `limit`; its outcome appears only when it was attempted. A primary or fallback that
 returns only unusable rows (missing/blank URLs) can report `success` with `result_count > 0` while
 fusion drops those rows and the response status is `empty`. Engine outcomes carry no exception text.
+
+In the shipped engine set DDGS supports all four sources and unknown sources fall back to `web`,
+so `no_applicable_engine` arises only when a custom engine configuration exposes no engine for the
+requested source; it is retained as a documented contract state for restricted/custom engine sets.
 
 ## `full_web_search` — `SearchResponse`
 
@@ -100,8 +104,8 @@ Success example:
       "url": "https://modelcontextprotocol.io",
       "description": "An open protocol that standardizes how applications provide context to LLMs.",
       "engines": [
-        "DDGS",
-        "BraveAPI"
+        "BraveAPI",
+        "DDGS"
       ],
       "published_date": "2026-12-01",
       "retrieved_at": "2026-12-17T07:00:00+00:00",
@@ -116,7 +120,8 @@ Success example:
       "url": "https://slow.example",
       "description": "Summary from the engine even though extraction failed.",
       "engines": [
-        "DDGS"
+        "DDGS",
+        "DuckDuckGo"
       ],
       "published_date": null,
       "retrieved_at": "2026-12-17T07:00:00+00:00",
@@ -133,14 +138,20 @@ Success example:
     {
       "engine": "BraveAPI",
       "role": "primary",
-      "status": "unsupported",
-      "result_count": 0
+      "status": "success",
+      "result_count": 1
     },
     {
       "engine": "DDGS",
       "role": "primary",
       "status": "success",
       "result_count": 2
+    },
+    {
+      "engine": "DuckDuckGo",
+      "role": "primary",
+      "status": "success",
+      "result_count": 1
     }
   ]
 }
@@ -157,7 +168,8 @@ Partial-success example (one engine failed, one succeeded; results are still usa
       "url": "https://modelcontextprotocol.io",
       "description": "An open protocol for LLM context.",
       "engines": [
-        "DDGS"
+        "DDGS",
+        "DuckDuckGo"
       ],
       "published_date": "2026-12-01",
       "retrieved_at": "2026-12-17T07:00:00+00:00",
@@ -179,6 +191,12 @@ Partial-success example (one engine failed, one succeeded; results are still usa
     },
     {
       "engine": "DDGS",
+      "role": "primary",
+      "status": "success",
+      "result_count": 1
+    },
+    {
+      "engine": "DuckDuckGo",
       "role": "primary",
       "status": "success",
       "result_count": 1
@@ -215,6 +233,12 @@ Legitimate empty example (`status="empty"`, not an error):
       "result_count": 0
     },
     {
+      "engine": "DuckDuckGo",
+      "role": "primary",
+      "status": "empty",
+      "result_count": 0
+    },
+    {
       "engine": "Brave",
       "role": "fallback",
       "status": "empty",
@@ -239,7 +263,9 @@ semantics as above, and no content-extraction fields.
       "url": "https://modelcontextprotocol.io",
       "description": "An open protocol for LLM context.",
       "engines": [
-        "DDGS"
+        "BraveAPI",
+        "DDGS",
+        "DuckDuckGo"
       ],
       "published_date": "2026-12-01",
       "retrieved_at": "2026-12-17T07:00:00+00:00"
@@ -249,7 +275,19 @@ semantics as above, and no content-extraction fields.
   "status": "success",
   "engine_outcomes": [
     {
+      "engine": "BraveAPI",
+      "role": "primary",
+      "status": "success",
+      "result_count": 1
+    },
+    {
       "engine": "DDGS",
+      "role": "primary",
+      "status": "success",
+      "result_count": 1
+    },
+    {
+      "engine": "DuckDuckGo",
       "role": "primary",
       "status": "success",
       "result_count": 1
@@ -323,6 +361,12 @@ record tool/engine name, code and exception class names only.
           "engine": "DDGS",
           "role": "primary",
           "status": "timeout",
+          "result_count": 0
+        },
+        {
+          "engine": "DuckDuckGo",
+          "role": "primary",
+          "status": "error",
           "result_count": 0
         },
         {

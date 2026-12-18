@@ -57,6 +57,12 @@ that changes behavior, configuration or tool output.
 - The protocol compliance fixture binds owned sockets before serving, uses daemon server threads
   with startup-failure capture and bounded joins, and drives a real `WebSearchService` with
   controlled engines/extractor across stdio, Streamable HTTP, eager and dynamic modes. (#28)
+- Engine attempts returning a non-list result or raising their own `TimeoutError` are recorded as
+  `error` outcomes instead of turning the call into `internal_error` or a provider timeout;
+  `timeout` is reserved for the provider's per-engine time limit. Extraction exceptions whose
+  `__str__` raises fall back to the exception class name while keeping the search successful.
+  Contract docs/examples define timeout precisely, show realistic engine sets including
+  `DuckDuckGo`, and note that `no_applicable_engine` requires custom engine configurations. (#28)
 
 ## [2.0.0] - 2026-12-16
 

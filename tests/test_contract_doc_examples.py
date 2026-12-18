@@ -18,11 +18,12 @@ EXAMPLES = json.loads(
         Path(__file__).resolve().parent.parent / "docs" / "examples" / "tool-contract-examples.json"
     ).read_text()
 )
-SCHEMAS = {
-    "full_web_search": SearchResponse.model_json_schema(),
-    "get_web_search_summaries": SummaryResponse.model_json_schema(),
-    "get_single_web_page_content": PageContent.model_json_schema(),
+MODELS = {
+    "full_web_search": SearchResponse,
+    "get_web_search_summaries": SummaryResponse,
+    "get_single_web_page_content": PageContent,
 }
+SCHEMAS = {tool: model.model_json_schema() for tool, model in MODELS.items()}
 SUCCESS_KEYS = {"success", "partial", "empty"}
 ERROR_CODES = {
     "url_not_allowed",
@@ -50,6 +51,7 @@ def test_success_examples_validate_against_advertised_schema(tool: str, kind: st
     if example is None:
         pytest.skip(f"{tool} has no {kind} example")
     jsonschema.validate(example, SCHEMAS[tool])
+    MODELS[tool].model_validate(example)
 
 
 @pytest.mark.parametrize("tool", sorted(EXAMPLES))
@@ -88,7 +90,6 @@ def test_tool_contract_markdown_examples_validate():
     import re
 
     text = (Path(__file__).resolve().parent.parent / "docs" / "tool-contract.md").read_text()
-    assert "foo" not in text or True
     blocks = list(re.finditer(r"```json\n(.*?)\n```", text, re.S))
     assert blocks
     for match in blocks:
@@ -105,8 +106,10 @@ def test_tool_contract_markdown_examples_validate():
         elif "query" in example:
             assert tool in SEARCH_TOOLS, (heading, example)
             jsonschema.validate(example, SCHEMAS[tool])
+            MODELS[tool].model_validate(example)
         elif "content" in example:
             assert tool == "get_single_web_page_content", heading
             jsonschema.validate(example, SCHEMAS[tool])
+            MODELS[tool].model_validate(example)
         else:
             raise AssertionError(f"unrecognized example: {example}")

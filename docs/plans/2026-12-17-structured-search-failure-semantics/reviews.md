@@ -145,3 +145,26 @@ Phase 01 completed: all 10 tasks ticked, design review round 2 passed, implement
 
 ## 2026-12-17 · ADR review
 ADRs in force reviewed: ADR-0001 (fuse parallel engines with RRF), ADR-0002 (Docker image holds the app; tag pins code). Created ADR-0003 (`docs/adrs/0003-structured-search-failure-contract.md`) recording the long-term output-contract decision: explicit engine outcomes and search statuses, `search_failed` for total failure, schema-enforced extraction states, distinct safe provider errors with Service Kit framework normalization, and major-version contract changes with migration guidance. Plan closed.
+
+## 2026-12-17 · independent review · PR #29 · pass with Nits
+External fresh-context review of commit `d2d5633` (`1e48ce6..d2d5633`), full report saved at
+`docs/reviews/2026-12-17-structured-search-failure-semantics/raw/impl-review-03-all-lenses.md`.
+Verdict: Pass with Nits; no Blocker or Major; contract, failure/retry and scope lenses completed;
+all accepted items (IR1-N2, IR1-N10, IR1-N22, IR2-N2, IR2-N10, IR2-S5) not reopened.
+
+| ID | Sev | Location | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| N1 | Nit | `service.py:_run_engine`, `_extract_content_concurrent` | Engine returning non-list (`None`) crashed `len(results)` outside try; extraction exception whose `__str__` raises escaped the error handler | fixed: validate list inside try and map failures to `error` outcome; guard `str(exc)` with class-name fallback; regression tests `test_engine_returning_non_list_is_error_outcome_not_internal_error` and `test_broken_extraction_exception_str_still_keeps_search_successful` |
+| N2 | Nit | `service.py:_run_engine`, docs | Engine-raised `TimeoutError` misreported as provider timeout with misleading log; docs did not define timeout vs library timeouts | fixed: private `_EngineRaisedTimeout` maps engine-raised `TimeoutError` to `error` while provider `wait_for` timeout stays `timeout`; docs define `timeout` as provider per-engine limit and note library/Brave navigation errors; test `test_engine_raising_timeout_error_is_error_not_provider_timeout` |
+| N3 | Nit | `docs/tool-contract.md`, examples JSON | Examples omitted DuckDuckGo and used impossible shipped-engine sets; `no_applicable_engine` not explained as custom-engine-only | fixed: examples include DuckDuckGo and coherent engine outcomes; docs state shipped DDGS covers all sources and `no_applicable_engine` requires custom engine sets |
+| N4 | Nit | `plan.md` D4/D5 | D5 heading missing, making D5 text part of D4 | fixed: restored `### D5 · Version as 3.0.0 with explicit migration` heading |
+| N5 | Nit | `notes.md` D6 | Notes claimed `malformed` used invalid `fetch_status`; harness uses invalid `published_date` (`123`) because fusion resets `fetch_status` | fixed: notes corrected to match the harness and explain why |
+| N6 | Nit | `README.md` | Operator-facing README still said failing engines are only skipped and omitted structured status/outcomes/search_failed and contract links | fixed: README documents structured results, `engine_outcomes`, partial/empty/search_failed and links `docs/tool-contract.md`/`docs/compatibility.md` |
+| N7 | Nit | `test_contract_doc_examples.py` | Examples checked only with JSON Schema, not pydantic boundary models | fixed: both JSON and markdown success examples now also `model_validate` through `SearchResponse`/`SummaryResponse`/`PageContent` |
+| N8 | Nit | `test_contract_doc_examples.py` | Tautological `assert "foo" not in text or True` | fixed: removed |
+| N9 | Nit | `test_structured_output.py` | Assertion that non-existent "engine exploded" text was absent could not fail | fixed: asserts exact fixed `search_failed` message and envelope message |
+| N10 | Nit | `test_structured_output.py` | Accepted `RuntimeError` in client text for internal_error test | fixed: asserts exact fixed provider `internal_error` message for full and summaries |
+| N11 | Nit | `test_service.py` | No regression test for unsupported engine before contributing engines preserving ranking/provenance | fixed: `test_unsupported_engine_first_keeps_fusion_ranking_and_provenance` asserts skipped unsupported engine, ordering, RRF provenance and outcome |
+| N12 | Nit | `test_structured_output.py` | `pytest.raises(Exception)` could pass on unrelated failures | fixed: narrowed schema tests to `pydantic.ValidationError` |
+
+All actionable Nits fixed and verified; no findings accepted without change from this review.

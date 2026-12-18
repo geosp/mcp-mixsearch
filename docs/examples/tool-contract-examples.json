@@ -7,7 +7,10 @@
           "title": "Model Context Protocol",
           "url": "https://modelcontextprotocol.io",
           "description": "An open protocol that standardizes how applications provide context to LLMs.",
-          "engines": ["DDGS", "BraveAPI"],
+          "engines": [
+            "BraveAPI",
+            "DDGS"
+          ],
           "published_date": "2026-12-01",
           "retrieved_at": "2026-12-17T07:00:00+00:00",
           "full_content": "The Model Context Protocol (MCP) is an open standard ...",
@@ -20,7 +23,10 @@
           "title": "Some unreachable page",
           "url": "https://slow.example",
           "description": "Summary from the engine even though extraction failed.",
-          "engines": ["DDGS"],
+          "engines": [
+            "DDGS",
+            "DuckDuckGo"
+          ],
           "published_date": null,
           "retrieved_at": "2026-12-17T07:00:00+00:00",
           "full_content": null,
@@ -33,8 +39,24 @@
       "total_results": 2,
       "status": "success",
       "engine_outcomes": [
-        {"engine": "BraveAPI", "role": "primary", "status": "unsupported", "result_count": 0},
-        {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 2}
+        {
+          "engine": "BraveAPI",
+          "role": "primary",
+          "status": "success",
+          "result_count": 1
+        },
+        {
+          "engine": "DDGS",
+          "role": "primary",
+          "status": "success",
+          "result_count": 2
+        },
+        {
+          "engine": "DuckDuckGo",
+          "role": "primary",
+          "status": "success",
+          "result_count": 1
+        }
       ]
     },
     "partial": {
@@ -44,7 +66,10 @@
           "title": "Model Context Protocol",
           "url": "https://modelcontextprotocol.io",
           "description": "An open protocol for LLM context.",
-          "engines": ["DDGS"],
+          "engines": [
+            "DDGS",
+            "DuckDuckGo"
+          ],
           "published_date": "2026-12-01",
           "retrieved_at": "2026-12-17T07:00:00+00:00",
           "full_content": null,
@@ -57,9 +82,30 @@
       "total_results": 1,
       "status": "partial",
       "engine_outcomes": [
-        {"engine": "BraveAPI", "role": "primary", "status": "timeout", "result_count": 0},
-        {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1},
-        {"engine": "Brave", "role": "fallback", "status": "error", "result_count": 0}
+        {
+          "engine": "BraveAPI",
+          "role": "primary",
+          "status": "timeout",
+          "result_count": 0
+        },
+        {
+          "engine": "DDGS",
+          "role": "primary",
+          "status": "success",
+          "result_count": 1
+        },
+        {
+          "engine": "DuckDuckGo",
+          "role": "primary",
+          "status": "success",
+          "result_count": 1
+        },
+        {
+          "engine": "Brave",
+          "role": "fallback",
+          "status": "error",
+          "result_count": 0
+        }
       ]
     },
     "empty": {
@@ -68,9 +114,30 @@
       "total_results": 0,
       "status": "empty",
       "engine_outcomes": [
-        {"engine": "BraveAPI", "role": "primary", "status": "empty", "result_count": 0},
-        {"engine": "DDGS", "role": "primary", "status": "empty", "result_count": 0},
-        {"engine": "Brave", "role": "fallback", "status": "empty", "result_count": 0}
+        {
+          "engine": "BraveAPI",
+          "role": "primary",
+          "status": "empty",
+          "result_count": 0
+        },
+        {
+          "engine": "DDGS",
+          "role": "primary",
+          "status": "empty",
+          "result_count": 0
+        },
+        {
+          "engine": "DuckDuckGo",
+          "role": "primary",
+          "status": "empty",
+          "result_count": 0
+        },
+        {
+          "engine": "Brave",
+          "role": "fallback",
+          "status": "empty",
+          "result_count": 0
+        }
       ]
     },
     "error": {
@@ -80,9 +147,30 @@
         "details": {
           "reason": "all_engines_failed",
           "engine_outcomes": [
-            {"engine": "BraveAPI", "role": "primary", "status": "error", "result_count": 0},
-            {"engine": "DDGS", "role": "primary", "status": "timeout", "result_count": 0},
-            {"engine": "Brave", "role": "fallback", "status": "error", "result_count": 0}
+            {
+              "engine": "BraveAPI",
+              "role": "primary",
+              "status": "error",
+              "result_count": 0
+            },
+            {
+              "engine": "DDGS",
+              "role": "primary",
+              "status": "timeout",
+              "result_count": 0
+            },
+            {
+              "engine": "DuckDuckGo",
+              "role": "primary",
+              "status": "error",
+              "result_count": 0
+            },
+            {
+              "engine": "Brave",
+              "role": "fallback",
+              "status": "error",
+              "result_count": 0
+            }
           ]
         }
       }
@@ -102,7 +190,11 @@
           "title": "Model Context Protocol",
           "url": "https://modelcontextprotocol.io",
           "description": "An open protocol for LLM context.",
-          "engines": ["DDGS"],
+          "engines": [
+            "BraveAPI",
+            "DDGS",
+            "DuckDuckGo"
+          ],
           "published_date": "2026-12-01",
           "retrieved_at": "2026-12-17T07:00:00+00:00"
         }
@@ -110,7 +202,24 @@
       "total_results": 1,
       "status": "success",
       "engine_outcomes": [
-        {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+        {
+          "engine": "BraveAPI",
+          "role": "primary",
+          "status": "success",
+          "result_count": 1
+        },
+        {
+          "engine": "DDGS",
+          "role": "primary",
+          "status": "success",
+          "result_count": 1
+        },
+        {
+          "engine": "DuckDuckGo",
+          "role": "primary",
+          "status": "success",
+          "result_count": 1
+        }
       ]
     },
     "partial": {
@@ -120,7 +229,10 @@
           "title": "Model Context Protocol",
           "url": "https://modelcontextprotocol.io",
           "description": "An open protocol for LLM context.",
-          "engines": ["DDGS"],
+          "engines": [
+            "DDGS",
+            "DuckDuckGo"
+          ],
           "published_date": null,
           "retrieved_at": "2026-12-17T07:00:00+00:00"
         }
@@ -128,8 +240,30 @@
       "total_results": 1,
       "status": "partial",
       "engine_outcomes": [
-        {"engine": "BraveAPI", "role": "primary", "status": "error", "result_count": 0},
-        {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+        {
+          "engine": "BraveAPI",
+          "role": "primary",
+          "status": "error",
+          "result_count": 0
+        },
+        {
+          "engine": "DDGS",
+          "role": "primary",
+          "status": "success",
+          "result_count": 1
+        },
+        {
+          "engine": "DuckDuckGo",
+          "role": "primary",
+          "status": "success",
+          "result_count": 1
+        },
+        {
+          "engine": "Brave",
+          "role": "fallback",
+          "status": "error",
+          "result_count": 0
+        }
       ]
     },
     "empty": {
@@ -138,7 +272,30 @@
       "total_results": 0,
       "status": "empty",
       "engine_outcomes": [
-        {"engine": "DDGS", "role": "primary", "status": "empty", "result_count": 0}
+        {
+          "engine": "BraveAPI",
+          "role": "primary",
+          "status": "empty",
+          "result_count": 0
+        },
+        {
+          "engine": "DDGS",
+          "role": "primary",
+          "status": "empty",
+          "result_count": 0
+        },
+        {
+          "engine": "DuckDuckGo",
+          "role": "primary",
+          "status": "empty",
+          "result_count": 0
+        },
+        {
+          "engine": "Brave",
+          "role": "fallback",
+          "status": "empty",
+          "result_count": 0
+        }
       ]
     },
     "error": {
@@ -148,7 +305,12 @@
         "details": {
           "reason": "no_applicable_engine",
           "engine_outcomes": [
-            {"engine": "DuckDuckGo", "role": "primary", "status": "unsupported", "result_count": 0}
+            {
+              "engine": "CustomEngine",
+              "role": "primary",
+              "status": "unsupported",
+              "result_count": 0
+            }
           ]
         }
       }

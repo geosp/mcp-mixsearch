@@ -46,6 +46,10 @@ PREVIEW_CHARS = 500
 ALL_SOURCES = frozenset(SOURCES)
 
 
+class _EngineRaisedTimeout(Exception):
+    """An engine raised TimeoutError itself, distinct from the provider's own time limit"""
+
+
 def engine_supports_source(engine: SearchEngine, source: str) -> bool:
     """Whether an engine supports a source; test engines without a declaration support all"""
     declared = getattr(engine, "supported_sources", None)
@@ -258,9 +262,17 @@ class WebSearchService:
             logger.info("Search engine %s does not support source %r", engine.name, filters.source)
             return EngineOutcome(engine.name, role, "unsupported", 0), []
 
+        async def search_once() -> List[SearchResult]:
+            try:
+                return await engine.search(query, filters)
+            except TimeoutError as exc:
+                raise _EngineRaisedTimeout() from exc
+
         start = time.monotonic()
         try:
-            results = await asyncio.wait_for(engine.search(query, filters), timeout)
+            results = await asyncio.wait_for(search_once(), timeout)
+            if not isinstance(results, list):
+                raise TypeError("engine returned non-list results")
         except TimeoutError:
             logger.warning("Search engine %s timed out after %gs", engine.name, timeout)
             return EngineOutcome(engine.name, role, "timeout", 0), []
@@ -306,7 +318,10 @@ class WebSearchService:
                     result.content_preview = ""
                     result.word_count = 0
                     result.fetch_status = "error"
-                    message = str(exc).strip()
+                    try:
+                        message = str(exc).strip()
+                    except Exception:
+                        message = ""
                     result.error = message or type(exc).__name__
                     logger.warning(
                         "Content extraction failed: exception=%s",
