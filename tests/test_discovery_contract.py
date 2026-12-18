@@ -316,7 +316,10 @@ def test_installed_service_kit_version_and_dynamic_middleware_order():
 
     assert importlib.metadata.version("mcp-service-kit") == "0.4.1"
     assert importlib.metadata.version("mcp-mixsearch") == "4.0.0"
-    assert "Version **4.0.0**" in Path("docs/tool-contract.md").read_text()
+    assert (
+        "Version **4.0.0**"
+        in (Path(__file__).resolve().parents[1] / "docs" / "tool-contract.md").read_text()
+    )
     for mode in ("eager", "dynamic"):
         middleware = _make_app(mode).middleware
         assert isinstance(middleware[0], ErrorNormalizationMiddleware)

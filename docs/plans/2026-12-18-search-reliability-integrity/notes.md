@@ -344,3 +344,21 @@ relative `/go/v1/...` provider redirects that consumers must resolve. Expected f
 XPaths to one result container or split extracted results per item; keep redirect links absolute or
 document supported origins. Provider-side validation rejects detected merged rows, but rows that evade
 the conservative heuristic reduce results until the parser is fixed.
+
+
+## Finding-to-fixture map
+
+| Issue #30 finding / supplemental criterion | Deterministic test / fixture |
+| --- | --- |
+| Total failure plain text / diagnostics visibility | `test_structured_output.py` search-failure envelope/text tests; `test_search_reliability.py::test_tool_text_footer_and_provider_logs_correlate`; protocol `test_search_failures_are_search_failed` |
+| Partial results + engine diagnostics/fallback decisions | `test_search_reliability.py::test_fallback_decision_precedence`, retry/shared-provider tests; service/protocol partial tests |
+| Relative `/go/v1/` + `/l/?uddg=` redirects, private/unlisted/hop cap | `test_search_reliability.py::test_resolver_relative_redirect_streamed_and_guarded`, `test_resolver_rejects_unlisted_private_and_hop_cap`, `test_resolver_guards_uddg_redirect_targets...`, `test_resolver_hop_cap_bounds_probe_count` |
+| Duplicate canonical URLs / provenance / dates ordering | `test_search_reliability.py::test_published_date_uses_first_occurrence...`; existing fusion/rank tests |
+| Merged DDGS rows / residual shape | `test_search_reliability.py::test_row_validation_rejects_merged_rows...`, `test_row_validation_rejects_non_result_items...`; upstream issue draft notes.md#d3 |
+| False-success Stack Overflow 403 / challenge/consent pages | `test_extraction.py::test_http_challenge_and_consent_pages_are_blocked`, `test_browser_navigation_status_is_classified`; `test_extraction_integrity.py::test_blocked_extraction_preserves_result...`, `test_single_page_blocked_maps...` |
+| JSON GitHub API / malformed JSON / binary/text/XML/missing type | `test_extraction.py` content-type variants; `test_extraction_integrity.py::test_json_github_fixture...`, `test_text_xml_binary_routing...`; protocol `test_extraction_blocked_json_and_single_page_codes_over_wire` |
+| Truncation marker / word count | `test_extraction.py::test_truncate`; `test_extraction_integrity.py::test_truncation_marker_and_word_count` |
+| Unknown/inline snippet dates / DDGS video date | `test_search_reliability.py::test_inline_snippet_date_is_not_guessed`; `test_engines.py::test_convert_ddgs_video_keeps_published_date` |
+| Request IDs / stage durations / redaction / result_index / third-party logs | `test_search_reliability.py::test_request_id_context_isolation`, `test_third_party_logs_suppressed_and_redacted`, `test_tool_text_footer...`; `test_extraction_integrity.py::test_extraction_stage_logs_correlate_and_redact` |
+| Retry/backoff/Retry-After/deadline/shared provider | `test_search_reliability.py::test_parse_retry_after...`, `test_classify_engine_error...`, retry tests; `test_engines.py` ddgs exception mapping |
+| Direct vs dynamic stdio/HTTP protocol parity | `test_protocol_compliance.py` all scenarios including extraction blocked/json/single-page; `test_discovery_contract.py`; `test_contract_doc_examples.py` |

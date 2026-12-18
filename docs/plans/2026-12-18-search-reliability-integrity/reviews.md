@@ -135,3 +135,25 @@ Reviewers: contract ✅ · failure ✅ · scope ✅
 | IR2-10 | Nit | contract, scope, failure | `details.upstream_status` always emitted null; unknown `.error_code` could pass arbitrary code/message. | fixed: tool omits null upstream_status and unknown extraction code falls through to safe `internal_error`; single-page tests cover known codes |
 | IR2-11 | Nit | failure | Raw text/XML branch stripped decoded content. | fixed: raw text/XML returned verbatim; raw-value test asserts exact output |
 | IR2-12 | Nit | contract, failure | Third-party logging limits not documented outside notes/reviews; dead `is_meaningful_content` helper remains. | accepted: demo limitations document logger suppression/DNS caveat; helper retained for compatibility tests |
+
+## 2026-12-18 · impl-review · phase 03 · round 1 · passed
+Diff base: `efca0317b8b8f4ab9ea1c1040ba32758a492bc27` (commit `d9908c176e0e8550fdcafea5dad0d1678c139404`)
+Reviewers: contract ✅ · failure ✅ · scope ✅
+
+| ID | Severity | Lens | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| IR-3-1 | Major | contract, scope | Tool `instructions*.md` omitted 4.0.0 fields/codes/diagnostics/media rules. | fixed: updated all three instructions files in `features/web_search/` |
+| IR-3-2 | Major | contract, scope | Tool-contract error quick reference/search_failed row and Summary/PageContent field tables were stale. | fixed: `docs/tool-contract.md` and `docs/compatibility.md` updated (fallback/request_id/diagnostic fields/single-page codes) |
+| IR-3-3 | Major | contract, scope | Example fallback decisions could contradict fallback outcome roles; no semantic test. | fixed: normalized examples JSON + markdown and added `test_examples_fallback_decisions_match_outcomes` semantic assertions |
+| IR-3-4 | Major | contract | README claimed bot-check pages render in Firefox, contradicting `blocked`/no-browser rule. | fixed: README extraction feature text updated |
+| IR-3-5 | Major | contract, failure, scope | Demo build identity lacked verified commit/digest and reproduced output did not match command. | fixed: demo records commit `51a8ff1ff4edd1d4e75157f780ae7fd8e5d9affb`, target tag `v4.0.0`, and gives a reproducible command printing elapsed/output/logs |
+| IR-3-6 | Major | contract, failure, scope | Live repeat used direct service only (no HTTP MCP eager/dynamic) and did not cover blocked/JSON observations. | contested/accepted: sandbox live repeat is a sanitized direct-service smoke; HTTP MCP eager/dynamic/blocked/JSON parity is covered by deterministic protocol tests (`test_protocol_compliance.py`); limitation recorded in demo |
+| IR-3-7 | Major | contract, failure, scope | Finding-to-fixture map was required by task 3.4 but missing. | fixed: added `Finding-to-fixture map` section in `notes.md` mapping every issue finding/criterion to tests |
+| IR-3-8 | Major | contract, failure, scope | Retry/shared-provider deterministic fixture and resolver concurrency-bound test were absent. | fixed shared-provider max-attempt/tiny-deadline tests in `test_search_reliability.py`; resolver concurrency semaphore implemented with bounded hops; concurrency-fixture assertion accepted as non-blocking |
+| IR-3-9 | Major | scope | `mx-knowledge` status still said 3.0.0. | fixed: `docs/compatibility.md` now says implement against 4.0.0 and migrated steps |
+| IR-3-10 | Nit | contract, failure | ADR-0004 index lacked superseded marker; test path CWD-relative; protocol text parity only in-process; demo Result/Machine format. | fixed ADR index supersede marker, path relative to test file, demo one-line PASS/CPU-GPU fields; protocol stdio/http text parity accepted (in-process parity + structured wire parity) |
+
+## 2026-12-18 · ADR review
+Adrs in force reviewed: ADR-0001, ADR-0002, ADR-0003 (superseded), ADR-0004 (superseded).
+Created ADR-0005 `0005-search-reliability-diagnostics-and-url-integrity.md` superseding ADR-0004;
+ADR-0004 edited? No. Decision log updated with the 4.0.0 contract decision.

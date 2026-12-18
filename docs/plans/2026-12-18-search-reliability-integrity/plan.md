@@ -1,13 +1,13 @@
 ---
 title: Search reliability, result integrity and structured diagnostics
-status: in-progress
+status: closed
 created: 2026-12-18
 updated: 2026-12-18
 risk: rigorous
 triggers: [public-contract, security, architecture, migration, concurrency]
 design_review: { status: passed, rounds: 2, last: 2026-12-18 }
 approved: 2026-12-18
-adr_review: null
+adr_review: 2026-12-18
 ---
 
 # Search reliability, result integrity and structured diagnostics
@@ -278,9 +278,9 @@ Deliver on `feat/30-search-reliability-integrity` in three reviewed phases with 
 
 | Phase | Title | Status | Tasks |
 | --- | --- | --- | --- |
-| 01 | Search reliability, diagnostics, URL integrity and request correlation | in-progress | 11/11 |
-| 02 | Extraction integrity and content-type routing | in-progress | 8/8 |
-| 03 | Contract release 4.0.0, verification and live repeat research | in-progress | 6/6 |
+| 01 | Search reliability, diagnostics, URL integrity and request correlation | done | 11/11 |
+| 02 | Extraction integrity and content-type routing | done | 8/8 |
+| 03 | Contract release 4.0.0, verification and live repeat research | done | 6/6 |
 
 ## Decision log
 

@@ -170,14 +170,14 @@ sha/digest if you need to stay on 2.0.0.
 
 As of 2026-12-17, `geosp/mx-knowledge#9` is open and its repository main tree contains no MixSearch
 provider adapter code or pinned provider contract. No other repository is changed by this release;
-implement the adapter against 3.0.0 using the steps above when the adapter is added. In particular,
-do not pin the untagged 2.0.0 baseline or rely on 2.0.0 framework errors lacking `error.code`.
+implement the adapter against 4.0.0 using the steps above when the adapter is added. In particular,
+do not pin an untagged 3.0.0 baseline; use the 3.0.0 → 4.0.0 migration steps above.
 
 ## Error code quick reference
 
 | Code | Producer | Meaning |
 | --- | --- | --- |
-| `search_failed` | Provider | No applicable search engine succeeded (`details.reason`, `details.engine_outcomes`) |
+| `search_failed` | Provider | No applicable search engine succeeded (`details.reason`, `details.engine_outcomes` with diagnostics, `details.fallback`, `details.request_id`) |
 | `internal_error` | Provider / kit | Provider: unexpected service/formatting/model failure with fixed safe message. Kit: normalized framework internal error (message defined by kit v0.4.1) |
 | `url_not_allowed` | Provider | Single-page URL rejected by the safety URL guard; safe domain reason |
 | `extraction_blocked` | Provider | Single-page page blocked/challenge/consent (fixed message; `details.request_id`, optional `details.upstream_status`) |

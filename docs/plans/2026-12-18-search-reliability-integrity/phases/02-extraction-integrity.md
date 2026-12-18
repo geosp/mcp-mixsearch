@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: Extraction integrity and content-type routing
-status: impl-reviewed
+status: done
 branch: feat/30-search-reliability-integrity
 base: 3f878446b39c138eb2aeddc153738d2b3cd60f21
 delivers: [R5, R6, R7]

@@ -90,6 +90,39 @@ def _validate_envelope(envelope: dict, tool: str | None = None):
             EngineOutcomeItem.model_validate(outcome)
 
 
+def _assert_fallback_semantics(envelope: dict, is_error: bool = False) -> None:
+    if is_error:
+        details = envelope.get("error", {}).get("details", {}) or {}
+        outcomes = details.get("engine_outcomes", []) or []
+        fallback = details.get("fallback")
+    else:
+        outcomes = envelope.get("engine_outcomes", []) or []
+        fallback = envelope.get("fallback")
+    if not isinstance(fallback, dict):
+        return
+    fallback_outcomes = [o for o in outcomes if o.get("role") == "fallback"]
+    if fallback_outcomes:
+        assert fallback["status"] == "attempted"
+        assert fallback["engine"] == fallback_outcomes[-1]["engine"]
+    else:
+        assert fallback["status"] != "attempted"
+    if fallback["status"] == "not_configured":
+        assert fallback["engine"] is None
+    if fallback["status"] in ("not_needed", "not_eligible"):
+        assert not fallback_outcomes
+
+
+@pytest.mark.parametrize("tool", sorted(EXAMPLES))
+def test_examples_fallback_decisions_match_outcomes(tool: str):
+    for kind, value in EXAMPLES[tool].items():
+        if not isinstance(value, dict):
+            continue
+        if "error" in value:
+            _assert_fallback_semantics(value, is_error=True)
+        elif kind in SUCCESS_KEYS:
+            _assert_fallback_semantics(value)
+
+
 def test_tool_contract_markdown_examples_validate():
     import re
 
@@ -107,10 +140,12 @@ def test_tool_contract_markdown_examples_validate():
                 break
         if "error" in example:
             _validate_envelope(example, tool)
+            _assert_fallback_semantics(example, is_error=True)
         elif "query" in example:
             assert tool in SEARCH_TOOLS, (heading, example)
             jsonschema.validate(example, SCHEMAS[tool])
             MODELS[tool].model_validate(example)
+            _assert_fallback_semantics(example)
         elif "content" in example:
             assert tool == "get_single_web_page_content", heading
             jsonschema.validate(example, SCHEMAS[tool])

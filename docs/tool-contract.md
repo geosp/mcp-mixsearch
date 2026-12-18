@@ -307,8 +307,8 @@ Partial-success example (one engine failed, one succeeded; results are still usa
   "request_id": "req-example",
   "fallback": {
     "engine": "Brave",
-    "status": "not_needed",
-    "reason": "results_at_limit"
+    "status": "attempted",
+    "reason": "results_below_limit"
   }
 }
 ```
@@ -362,17 +362,17 @@ Legitimate empty example (`status="empty"`, not an error):
   "request_id": "req-example",
   "fallback": {
     "engine": "Brave",
-    "status": "not_needed",
-    "reason": "results_at_limit"
+    "status": "attempted",
+    "reason": "results_below_limit"
   }
 }
 ```
 
 ## `get_web_search_summaries` — `SummaryResponse`
 
-Same top-level fields (`query`, `results`, `total_results`, `status`, `engine_outcomes`). Each item
-carries `title`, `url`, `description`, `engines`, `published_date` and `retrieved_at` with the same
-semantics as above, and no content-extraction fields.
+Same top-level fields (`query`, `results`, `total_results`, `status`, `engine_outcomes`, `fallback`,
+`request_id`). Each item carries `title`, `url`, `description`, `engines`, `published_date` and
+`retrieved_at` with the same semantics as above, and no content-extraction fields.
 
 ```json
 {
@@ -438,6 +438,7 @@ semantics as above, and no content-extraction fields.
 | `url` | string | The requested URL |
 | `content` | string | Extracted page text |
 | `word_count` | integer | Whitespace-token count of `content` |
+| `request_id` | string | Opaque per-call identifier also present in provider logs/error details |
 | `retrieved_at` | string | ISO-8601 UTC fetch time |
 
 Success example:
@@ -464,9 +465,9 @@ surface as protocol errors rather than tool results.
 
 | Code | Producer | Meaning / details |
 | --- | --- | --- |
-| `url_not_allowed` | Provider | Single-page URL rejected by the safety guard. Message includes the guard's safe domain reason (`scheme`/`host`), never resolver/OS error text. |
-| `search_failed` | Provider | No applicable search engine succeeded. `details.reason` is `all_engines_failed` or `no_applicable_engine`; `details.engine_outcomes` carries the same `{engine, role, status, result_count}` items as a success response. |
-| `internal_error` | Provider (or kit) | Unexpected service, formatting or boundary-model failure; message is fixed and safe (`Tool '<name>' failed with an internal error`), never raw exception text. |
+| `url_not_allowed` | Provider | Single-page URL rejected by the safety guard. Message includes the guard's safe domain reason (`scheme`/`host`), never resolver/OS error text; `details.request_id` present. |
+| `search_failed` | Provider | No applicable search engine succeeded. `details.reason` is `all_engines_failed` or `no_applicable_engine`; `details.engine_outcomes` carries outcomes with `error_code`/`retryable`/`upstream_status`; `details.fallback` and `details.request_id` are present. |
+| `internal_error` | Provider (or kit) | Unexpected service, formatting or boundary-model failure; fixed safe message (`Tool '<name>' failed with an internal error`) and `details.request_id` for provider errors, never raw exception text. |
 | `invalid_arguments` | Service Kit v0.4.1 | Missing/invalid tool arguments. `details` has `tool` and per-field `errors`. |
 | `unknown_tool` | Service Kit v0.4.1 | Unknown tool name (direct or via `call_tool`). |
 | `tool_error` | Service Kit v0.4.1 | A tool raised a FastMCP `ToolError` (not raised by this provider's own code). |

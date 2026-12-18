@@ -1,12 +1,12 @@
 ---
 phase: 3
 title: Contract release 4.0.0, verification and live repeat research
-status: in-progress
+status: done
 branch: feat/30-search-reliability-integrity
 base: efca0317b8b8f4ab9ea1c1040ba32758a492bc27
 delivers: [R9, R10]
 design_review: { status: passed, rounds: 2, last: 2026-12-18 }
-impl_review: { status: none, rounds: 0, last: null }
+impl_review: { status: passed, rounds: 1, last: 2026-12-18 }
 approved: 2026-12-18
 ---
 

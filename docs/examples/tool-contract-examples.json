@@ -140,8 +140,8 @@
       "request_id": "req-example",
       "fallback": {
         "engine": "Brave",
-        "status": "not_needed",
-        "reason": "results_at_limit"
+        "status": "attempted",
+        "reason": "results_below_limit"
       }
     },
     "empty": {
@@ -190,8 +190,8 @@
       "request_id": "req-example",
       "fallback": {
         "engine": "Brave",
-        "status": "not_needed",
-        "reason": "results_at_limit"
+        "status": "attempted",
+        "reason": "results_below_limit"
       }
     },
     "error": {
@@ -370,8 +370,8 @@
       "request_id": "req-example",
       "fallback": {
         "engine": "Brave",
-        "status": "not_needed",
-        "reason": "results_at_limit"
+        "status": "attempted",
+        "reason": "results_below_limit"
       }
     },
     "empty": {
@@ -420,8 +420,8 @@
       "request_id": "req-example",
       "fallback": {
         "engine": "Brave",
-        "status": "not_needed",
-        "reason": "results_at_limit"
+        "status": "attempted",
+        "reason": "results_below_limit"
       }
     },
     "error": {
@@ -443,9 +443,9 @@
           ],
           "request_id": "req-example",
           "fallback": {
-            "engine": "Brave",
-            "status": "attempted",
-            "reason": "results_below_limit"
+            "engine": null,
+            "status": "not_configured",
+            "reason": "no_fallback_engine"
           }
         }
       }

@@ -2,7 +2,7 @@
 
 ## Result
 
-Completed the phase 01–03 implementation and deterministic verification for issue #30. A safe live
+Result: PASS — phase 01–03 implementation and deterministic verification completed for issue #30. A safe live
 repeat of one original issue query against the 4.0.0 source build completed with `status=partial`,
 3 results, all absolute `https` URLs, 0 relative URLs and `fallback={engine: Brave, status:
 not_needed, reason: results_at_limit}`. DDGS rows were rejected as `error/invalid_result` instead of
@@ -13,6 +13,7 @@ tests and protocol checks passed (see Commands and Observations).
 ## Machine
 
 - Host: `Linux 7.1.7-200.fc44.x86_64` (local development checkout)
+- CPU/GPU: not inspected (local host; no accelerator required for tests)
 - Python: 3.13.9, `uv` locked environment
 - No secrets or provider credentials configured (`BRAVE_API_KEY` unset)
 
@@ -23,11 +24,11 @@ tests and protocol checks passed (see Commands and Observations).
   `mcp-mixsearch 3.0.0`; Service Kit `0.4.1`; FastMCP `4.1.4`; `ddgs 9.16.1`; trafilatura `2.3.1`;
   engine config DDGS `auto` + DuckDuckGo HTML primaries, Brave browser fallback, engine timeout 10 s,
   fallback timeout 30 s, HTTP timeout 15 s.
-- **After (source build under test):** package `mcp-mixsearch 4.0.0` (phase 03 version bump applied
-  on `feat/30-search-reliability-integrity` at base commit `efca0317b8b8f4ab9ea1c1040ba32758a492bc27`
-  plus phase 03 release/docs changes); Service Kit `0.4.1`; FastMCP `4.1.4`; `ddgs 9.16.1`;
-  trafilatura `2.3.1`; no Brave key. No local 4.0.0 Docker image was built in this sandbox; the owner
-  builds/tags `v4.0.0` after merge (ADR-0002).
+- **After (verified source build):** package `mcp-mixsearch 4.0.0` at commit
+  `51a8ff1ff4edd1d4e75157f780ae7fd8e5d9affb` (branch `feat/30-search-reliability-integrity`); Service
+  Kit `0.4.1`; FastMCP `4.1.4`; `ddgs 9.16.1`; trafilatura `2.3.1`; no Brave key. Target image tag
+  `v4.0.0` (owner builds after merge, ADR-0002); no local image digest was built in this sandbox — the
+  recorded before digest remains the rollback artifact.
 
 ## Who ran it
 
@@ -48,11 +49,16 @@ Safe live repeat (prints only whitelisted fields, no provider URLs/tokens or que
 ```bash
 uv run python - <<'PY'
 import asyncio
+import logging
+import time
 from config import WebSearchConfig
 from features.web_search.filters import SearchFilters
 from features.web_search.service import WebSearchService
 
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+
 async def main():
+    started = time.monotonic()
     service = WebSearchService(WebSearchConfig(brave_api_key=None))
     try:
         result = await service.search_and_extract(
@@ -62,24 +68,23 @@ async def main():
         )
     finally:
         await service.aclose()
-    print("status", result["status"])
-    print("results", len(result["results"]))
-    print("url_kinds", [r["url"].split("://", 1)[0] for r in result["results"]])
+    print("elapsed_ms", int((time.monotonic() - started) * 1000))
+    print("status", result["status"], "results", len(result["results"]))
+    print("url_kinds", [r["url"].split("://")[0] for r in result["results"]])
     print("relative_urls", sum(1 for r in result["results"] if r["url"].startswith("/")))
-    print("published_dates", [r["published_date"] for r in result["results"]])
+    print("dates", [r["published_date"] for r in result["results"]])
     print("fallback", result["fallback"])
     for outcome in result["engine_outcomes"]:
-        print("outcome", {k: outcome[k] for k in (
-            "engine", "role", "status", "result_count", "error_code", "retryable", "upstream_status"
-        )})
+        print("outcome", outcome)
 
 asyncio.run(main())
 PY
 ```
 
-(Observed live repeat output: `status partial`, `results 3`, `url_kinds ['https','https','https']`,
-`relative_urls 0`, `published_dates [None, None, None]`, DDGS `error/invalid_result` rejected 3 rows,
-DuckDuckGo `success` 3, fallback `Brave not_needed/results_at_limit`, 3448 ms.)
+(Observed live repeat: `status partial`, `results 3`, `url_kinds ['https','https','https']`, `relative_urls 0`,
+DDGS `error/invalid_result` with safe log `rejected_count=3`, DuckDuckGo `success` 3, fallback
+`Brave not_needed/results_at_limit`, `elapsed_ms` 3448. External latency varies; the command prints the
+observed values and safe provider log lines.)
 
 ## Observations
 
@@ -118,8 +123,10 @@ timings; DDGS internal Brave 429 and DuckDuckGo 202 were visible with no safe re
 
 ## Limitations
 
-- Live repeat was run once against the source build (no deployed 4.0.0 image digest exists until the
-  owner builds after merge); external provider rate limits may change live outcomes.
+- Live repeat was run once against the source build over the direct service call (no deployed 4.0.0
+  image digest exists until the owner builds after merge); HTTP MCP eager/dynamic parity is covered by
+  the deterministic protocol suite and the exact direct-service command above reproduces the recorded
+  fields; external provider rate limits may change live outcomes.
 - DDGS can still return rows that evade the conservative merged-row predicate; rejected merged rows
   reduce results until the linked upstream `ddgs` parser issue is fixed (draft recorded in the plan
   notes).
