@@ -21,11 +21,72 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from .browser import BrowserManager
 from .filters import SearchFilters
-from .models import SearchResult, utc_now_iso
+from .models import (
+    SearchEngineBlockedError,
+    SearchEngineUnexpectedResponseError,
+    SearchResult,
+    utc_now_iso,
+)
 
 logger = logging.getLogger(__name__)
 
 _TAG_RE = re.compile(r"<[^>]+>")
+
+BLOCKED_PAGE_PHRASES = (
+    "verify you are human",
+    "are you a robot",
+    "unusual traffic",
+    "bot detection",
+    "access denied",
+    "complete the captcha",
+    "enable javascript and cookies",
+)
+BLOCKED_PAGE_SELECTORS = (
+    "#anomaly-form",
+    ".anomaly-modal",
+    ".anomaly-form",
+    ".captcha",
+    "#captcha",
+    "[class*='anomaly']",
+    "[class*='captcha']",
+    "[id*='anomaly']",
+    "[id*='captcha']",
+)
+NO_RESULTS_PAGE_PHRASES = (
+    "no results",
+    "no results found",
+    "no results.",
+    "did not match any",
+    "didn't match any",
+    "try different keywords",
+)
+NO_RESULTS_SELECTORS = (
+    ".no-results",
+    ".result--no-result",
+    ".results--empty",
+    "[data-testid='no-results']",
+)
+
+
+def _page_has_blocked_text(page_text: str) -> bool:
+    lower = page_text.lower()
+    return any(phrase in lower for phrase in BLOCKED_PAGE_PHRASES)
+
+
+def _page_has_no_results_text(page_text: str) -> bool:
+    lower = page_text.lower()
+    return any(phrase in lower for phrase in NO_RESULTS_PAGE_PHRASES)
+
+
+def _classify_empty_page(
+    page_text: str, *, blocked_dom: bool = False, no_results_dom: bool = False
+) -> List[SearchResult]:
+    """Return [] for a recognized no-results page; raise for blocked/unrecognized pages."""
+    if blocked_dom or (not no_results_dom and _page_has_blocked_text(page_text)):
+        raise SearchEngineBlockedError("search engine returned a blocked or anti-bot page")
+    if no_results_dom or _page_has_no_results_text(page_text):
+        return []
+    raise SearchEngineUnexpectedResponseError("search engine returned an unrecognized results page")
 
 
 def strip_tags(text: str) -> str:
@@ -37,6 +98,7 @@ class SearchEngine(Protocol):
     """A search backend"""
 
     name: str
+    supported_sources: frozenset[str]
 
     async def search(self, query: str, filters: SearchFilters) -> List[SearchResult]: ...
 
@@ -45,6 +107,7 @@ class BraveApiEngine:
     """Official Brave Search API (https://api.search.brave.com)"""
 
     name = "BraveAPI"
+    supported_sources = frozenset({"web", "news"})
     WEB_URL = "https://api.search.brave.com/res/v1/web/search"
     NEWS_URL = "https://api.search.brave.com/res/v1/news/search"
 
@@ -53,7 +116,7 @@ class BraveApiEngine:
         self._http = http_client
 
     async def search(self, query: str, filters: SearchFilters) -> List[SearchResult]:
-        if filters.source not in ("web", "news"):
+        if filters.source not in self.supported_sources:
             return []  # Images and videos are left to the next engine
 
         is_news = filters.source == "news"
@@ -103,6 +166,7 @@ class DdgsEngine:
     """ddgs metasearch library"""
 
     name = "DDGS"
+    supported_sources = frozenset({"web", "news", "images", "videos"})
 
     def __init__(self, backend: str = "auto", ddgs_factory: Callable[[], Any] = DDGS):
         """
@@ -116,7 +180,7 @@ class DdgsEngine:
     async def search(self, query: str, filters: SearchFilters) -> List[SearchResult]:
         method = "text" if filters.source == "web" else filters.source
         kwargs = filters.ddgs_kwargs(self._backend)
-        logger.info(f"DDGS {method} search: {kwargs}")
+        logger.info("DDGS %s search requested", method)
 
         def run() -> List[Dict[str, Any]]:
             return list(getattr(self._ddgs_factory(), method)(query, **kwargs))
@@ -135,6 +199,7 @@ class BraveBrowserEngine:
     """Scrapes search.brave.com in the shared browser"""
 
     name = "Brave"
+    supported_sources = frozenset({"web"})
     SEARCH_URL = "https://search.brave.com/search"
     EXTRACT_JS = """
         () => {
@@ -150,7 +215,12 @@ class BraveBrowserEngine:
                     });
                 }
             });
-            return results;
+            const bodyText = document.body ? document.body.innerText : '';
+            const blocked = !!document.querySelector(
+                '.captcha, #captcha, [class*="captcha"], [id*="captcha"],' +
+                '.anomaly, #anomaly, [class*="anomaly"], [id*="anomaly"]'
+            );
+            return { results, bodyText: bodyText.slice(0, 4000), blocked };
         }
     """
 
@@ -158,11 +228,11 @@ class BraveBrowserEngine:
         self._browser = browser
 
     async def search(self, query: str, filters: SearchFilters) -> List[SearchResult]:
-        if filters.source != "web":
+        if filters.source not in self.supported_sources:
             return []  # The results page only lists web results
 
         url = f"{self.SEARCH_URL}?{urlencode({'q': query, 'spellcheck': '1', **filters.brave_web_params()})}"
-        logger.info(f"Browser-based Brave search URL: {url}")
+        logger.info("Browser-based Brave search requested")
 
         async with self._browser.page() as page:
             await page.goto(url, wait_until="domcontentloaded")
@@ -170,14 +240,42 @@ class BraveBrowserEngine:
                 await page.wait_for_load_state("networkidle", timeout=5_000)
             except PlaywrightTimeoutError:
                 pass
-            results_data = await page.evaluate(self.EXTRACT_JS)
+            payload = await page.evaluate(self.EXTRACT_JS)
 
-        results = [
-            SearchResult(title=r["title"], url=r["url"], description=r["description"])
-            for r in results_data
-            if not is_brave_url(r["url"])
-        ]
-        return results[: filters.limit]
+        if not isinstance(payload, dict):
+            raise SearchEngineUnexpectedResponseError("search engine returned an unexpected page")
+        raw_results = payload.get("results")
+        body_text = payload.get("bodyText")
+        blocked = payload.get("blocked", False)
+        if (
+            not isinstance(raw_results, list)
+            or not isinstance(body_text, str)
+            or not isinstance(blocked, bool)
+        ):
+            raise SearchEngineUnexpectedResponseError("search engine returned an unexpected page")
+
+        results: List[SearchResult] = []
+        for item in raw_results:
+            if not isinstance(item, dict):
+                continue
+            title, result_url, description = (
+                item.get("title"),
+                item.get("url"),
+                item.get("description"),
+            )
+            if (
+                not isinstance(title, str)
+                or not isinstance(result_url, str)
+                or not isinstance(description, str)
+            ):
+                continue
+            if is_brave_url(result_url):
+                continue
+            results.append(SearchResult(title=title, url=result_url, description=description))
+
+        if results:
+            return results[: filters.limit]
+        return _classify_empty_page(body_text, blocked_dom=bool(blocked))
 
 
 def unwrap_ddg_redirect(href: str) -> str:
@@ -191,10 +289,16 @@ def unwrap_ddg_redirect(href: str) -> str:
 
 
 def parse_ddg_html(page: str, limit: int) -> List[SearchResult]:
-    """Parse results from a DuckDuckGo HTML results page"""
+    """Parse results from a DuckDuckGo HTML response.
+
+    A genuine no-match page returns []. Anti-bot/blocked pages, pages whose result nodes are
+    malformed, and unrecognized HTML raise SearchEngineResponseError subclasses so the service
+    records an engine error instead of a legitimate empty result.
+    """
     soup = BeautifulSoup(page, "lxml")
+    result_nodes = soup.select(".result")
     results = []
-    for result in soup.select(".result"):
+    for result in result_nodes:
         title_el = result.select_one(".result__title a")
         snippet_el = result.select_one(".result__snippet")
         if title_el and snippet_el and title_el.get("href"):
@@ -207,13 +311,26 @@ def parse_ddg_html(page: str, limit: int) -> List[SearchResult]:
             )
         if len(results) >= limit:
             break
-    return results
+    if results:
+        return results
+
+    page_text = soup.get_text(" ", strip=True)
+    blocked_dom = bool(soup.select(", ".join(BLOCKED_PAGE_SELECTORS)))
+    no_results_dom = bool(soup.select(", ".join(NO_RESULTS_SELECTORS)))
+    if result_nodes and not no_results_dom and not blocked_dom:
+        if _page_has_blocked_text(page_text):
+            raise SearchEngineBlockedError("search engine returned a blocked or anti-bot page")
+        raise SearchEngineUnexpectedResponseError(
+            "search engine returned malformed result elements"
+        )
+    return _classify_empty_page(page_text, blocked_dom=blocked_dom, no_results_dom=no_results_dom)
 
 
 class DuckDuckGoHtmlEngine:
     """Scrapes the DuckDuckGo HTML results page"""
 
     name = "DuckDuckGo"
+    supported_sources = frozenset({"web"})
     SEARCH_URL = "https://html.duckduckgo.com/html/"
 
     def __init__(self, http_client: httpx.AsyncClient, user_agent: Callable[[], str]):
@@ -221,7 +338,7 @@ class DuckDuckGoHtmlEngine:
         self._user_agent = user_agent
 
     async def search(self, query: str, filters: SearchFilters) -> List[SearchResult]:
-        if filters.source != "web":
+        if filters.source not in self.supported_sources:
             return []  # The HTML page only lists web results
 
         response = await self._http.get(
@@ -230,4 +347,8 @@ class DuckDuckGoHtmlEngine:
             headers={"User-Agent": self._user_agent()},
         )
         response.raise_for_status()
+        if response.status_code != 200:
+            raise SearchEngineUnexpectedResponseError(
+                "search engine returned an unexpected HTTP status"
+            )
         return parse_ddg_html(response.text, filters.limit)

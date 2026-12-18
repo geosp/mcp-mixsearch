@@ -12,6 +12,10 @@ from features.web_search.engines import (
     unwrap_ddg_redirect,
 )
 from features.web_search.filters import SearchFilters
+from features.web_search.models import (
+    SearchEngineBlockedError,
+    SearchEngineUnexpectedResponseError,
+)
 
 from .conftest import FakeBrowser, FakePage, mock_client
 
@@ -220,15 +224,19 @@ async def test_duckduckgo_html_engine(guard):
 
 async def test_brave_browser_engine_drops_brave_links():
     page = FakePage(
-        evaluate_result=[
-            {
-                "title": "Elaborate",
-                "url": "https://search.brave.com/ask?q=elaborate",
-                "description": "AI",
-            },
-            {"title": "Real", "url": "https://example.com/real", "description": "Real result"},
-            {"title": "Brave home", "url": "https://brave.com/", "description": "Brave"},
-        ]
+        evaluate_result={
+            "results": [
+                {
+                    "title": "Elaborate",
+                    "url": "https://search.brave.com/ask?q=elaborate",
+                    "description": "AI",
+                },
+                {"title": "Real", "url": "https://example.com/real", "description": "Real result"},
+                {"title": "Brave home", "url": "https://brave.com/", "description": "Brave"},
+            ],
+            "bodyText": "Search results page",
+            "blocked": False,
+        }
     )
     engine = BraveBrowserEngine(FakeBrowser(page))
 
@@ -260,3 +268,117 @@ async def test_scraping_engines_answer_web_only(guard, source):
 
     assert requests == []
     assert browser.pages_opened == 0
+
+
+def test_engines_declare_their_supported_sources():
+    assert BraveApiEngine.supported_sources == frozenset({"web", "news"})
+    assert DdgsEngine.supported_sources == frozenset({"web", "news", "images", "videos"})
+    assert DuckDuckGoHtmlEngine.supported_sources == frozenset({"web"})
+    assert BraveBrowserEngine.supported_sources == frozenset({"web"})
+
+
+async def test_duckduckgo_html_genuine_no_results_returns_empty(guard):
+    def handler(request):
+        return httpx.Response(
+            200, text='<html><body><div class="no-results">No results.</div></body></html>'
+        )
+
+    async with mock_client(handler, guard) as client:
+        results = await DuckDuckGoHtmlEngine(client, lambda: "ua").search("q", SearchFilters())
+    assert results == []
+
+
+@pytest.mark.parametrize(
+    "page,exc_type",
+    [
+        (
+            '<html><body><form id="anomaly-form">Verify you are human</form></body></html>',
+            SearchEngineBlockedError,
+        ),
+        (
+            "<html><body><p>Verify you are human to continue</p></body></html>",
+            SearchEngineBlockedError,
+        ),
+        (
+            "<html><body><p>A completely different layout</p></body></html>",
+            SearchEngineUnexpectedResponseError,
+        ),
+        (
+            '<html><body><div class="result">missing title and snippet</div></body></html>',
+            SearchEngineUnexpectedResponseError,
+        ),
+        ("", SearchEngineUnexpectedResponseError),
+    ],
+)
+async def test_duckduckgo_html_blocked_or_unexpected_page_raises(guard, page, exc_type):
+    def handler(request):
+        return httpx.Response(200, text=page)
+
+    async with mock_client(handler, guard) as client:
+        with pytest.raises(exc_type):
+            await DuckDuckGoHtmlEngine(client, lambda: "ua").search("q", SearchFilters())
+
+
+async def test_duckduckgo_html_non_200_success_status_raises(guard):
+    def handler(request):
+        return httpx.Response(202, text=DDG_HTML)
+
+    async with mock_client(handler, guard) as client:
+        with pytest.raises(SearchEngineUnexpectedResponseError):
+            await DuckDuckGoHtmlEngine(client, lambda: "ua").search("q", SearchFilters())
+
+
+async def test_brave_browser_genuine_no_results_returns_empty():
+    page = FakePage(
+        evaluate_result={"results": [], "bodyText": "No results found for query", "blocked": False}
+    )
+    engine = BraveBrowserEngine(FakeBrowser(page))
+    assert await engine.search("query", SearchFilters()) == []
+
+
+@pytest.mark.parametrize(
+    "payload,exc_type",
+    [
+        (
+            {"results": [], "bodyText": "Verify you are human", "blocked": True},
+            SearchEngineBlockedError,
+        ),
+        (
+            {"results": [], "bodyText": "Verify you are human", "blocked": False},
+            SearchEngineBlockedError,
+        ),
+        (
+            {"results": [], "bodyText": "A completely different layout", "blocked": False},
+            SearchEngineUnexpectedResponseError,
+        ),
+        (["not", "a", "dict"], SearchEngineUnexpectedResponseError),
+        (
+            {"results": "not-a-list", "bodyText": "", "blocked": False},
+            SearchEngineUnexpectedResponseError,
+        ),
+    ],
+)
+async def test_brave_browser_blocked_or_unexpected_page_raises(payload, exc_type):
+    page = FakePage(evaluate_result=payload)
+    engine = BraveBrowserEngine(FakeBrowser(page))
+    with pytest.raises(exc_type):
+        await engine.search("query", SearchFilters())
+
+
+async def test_duckduckgo_html_blocked_page_through_service_is_error_not_empty(guard):
+    from features.web_search.models import SearchExecutionError
+    from features.web_search.service import WebSearchService
+
+    def handler(request):
+        return httpx.Response(200, text="<html><body><p>Verify you are human</p></body></html>")
+
+    async with mock_client(handler, guard) as client:
+        engine = DuckDuckGoHtmlEngine(client, lambda: "ua")
+        service = WebSearchService(guard=guard, engines=[engine], fallback_engine=None)
+        try:
+            with pytest.raises(SearchExecutionError) as exc_info:
+                await service.search_summaries("q", SearchFilters())
+        finally:
+            await service.aclose()
+    assert exc_info.value.reason == "all_engines_failed"
+    assert exc_info.value.outcomes[0].status == "error"

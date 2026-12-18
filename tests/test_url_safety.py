@@ -50,11 +50,20 @@ async def test_allow_private_still_enforces_scheme():
 
 
 async def test_unresolvable_host_is_rejected():
-    async def failing_resolver(host):
+    async def fail(host):
         raise OSError("Name or service not known")
 
-    with pytest.raises(UnsafeURLError, match="could not resolve"):
-        await URLGuard(resolver=failing_resolver).check("https://nope.invalid/")
+    with pytest.raises(UnsafeURLError) as exc_info:
+        await URLGuard(resolver=fail).check("https://nope.invalid/")
+    assert "could not resolve host 'nope.invalid'" in str(exc_info.value)
+    assert "Name or service not known" not in str(exc_info.value)
+
+
+async def test_no_host_error_does_not_echo_the_url(guard):
+    with pytest.raises(UnsafeURLError) as exc_info:
+        await guard.check("http:///secret-token-value")
+    assert str(exc_info.value) == "URL has no host"
+    assert "secret-token-value" not in str(exc_info.value)
 
 
 async def test_resolution_is_cached():
@@ -122,3 +131,16 @@ async def test_browser_route_handler(guard, url, outcome):
     route = FakeRoute(url)
     await guard.route_handler(route)
     assert route.outcome == outcome
+
+
+async def test_blocked_browser_route_log_redacts_url_and_exception_message(caplog):
+    import logging
+
+    guard = URLGuard(resolver=make_resolver({"intranet.internal": ["10.0.0.5"]}))
+    route = FakeRoute("https://intranet.internal/reset?token=SECRET-VALUE")
+    caplog.set_level(logging.WARNING)
+    await guard.route_handler(route)
+    assert route.outcome == "aborted"
+    assert "Blocked browser request: exception=UnsafeURLError" in caplog.text
+    assert "SECRET-VALUE" not in caplog.text
+    assert "not a public address" not in caplog.text

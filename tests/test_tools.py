@@ -21,12 +21,17 @@ class FakeService:
             "query": query,
             "total_results": 2,
             "status": "success",
+            "engine_outcomes": [
+                {"engine": "BraveAPI", "role": "primary", "status": "success", "result_count": 2}
+            ],
             "results": [
                 {
                     "title": "Good",
                     "url": "https://a.example",
                     "description": "A",
                     "full_content": "Body of A",
+                    "content_preview": "Body of A",
+                    "word_count": 2,
                     "fetch_status": "success",
                     "error": None,
                     "engines": ["BraveAPI", "DDGS"],
@@ -37,7 +42,8 @@ class FakeService:
                     "description": "B",
                     "full_content": "",
                     "fetch_status": "error",
-                    "error": "timeout",
+                    "error_code": "timeout",
+                    "error": "Content extraction timed out",
                 },
             ],
         }
@@ -46,8 +52,11 @@ class FakeService:
         self.calls.append(("search_summaries", query, filters))
         return {
             "query": query,
-            "total_results": 1,
+            "total_results": 2,
             "status": "success",
+            "engine_outcomes": [
+                {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 2}
+            ],
             "results": [
                 {
                     "title": "Summary",
@@ -115,13 +124,20 @@ async def test_full_web_search_formats_results_and_errors(client, service):
         "full_web_search", {"query": "q", "limit": 50, "recency_days": 7}
     )
 
-    text = result.content[0].text
-    assert text.startswith("Search completed for 'q' with 2 results")
-    assert "**1. Good**\nURL: https://a.example\nDescription: A\nEngines: BraveAPI, DDGS\n" in text
-    assert "**2. Broken**\nURL: https://b.example\nDescription: B\n\n" in text
-    assert text.count("Engines:") == 1
-    assert "**Full Content:**\nBody of A" in text
-    assert "**Content Extraction Failed:** timeout" in text
+    assert result.content[0].text == (
+        "Search completed for 'q' with 2 results:\n\n"
+        "**1. Good**\n"
+        "URL: https://a.example\n"
+        "Description: A\n"
+        "Engines: BraveAPI, DDGS\n"
+        "\n**Full Content:**\nBody of A\n"
+        "\n---\n\n"
+        "**2. Broken**\n"
+        "URL: https://b.example\n"
+        "Description: B\n"
+        "\n**Content Extraction Failed:** Content extraction timed out\n"
+        "\n---\n\n"
+    )
 
     filters = service.calls[0][2]
     assert filters.limit == 10 and filters.time_bucket == "w"
@@ -139,12 +155,18 @@ async def test_summaries_top_n_and_filters(client, service):
         },
     )
 
-    text = result.content[0].text
-    assert (
-        "**1. Summary**\nURL: https://s.example\nDescription: S\nEngines: DDGS, DuckDuckGo\n\n"
-        in text
+    assert result.content[0].text == (
+        "Search summaries for 'q' with 2 results:\n\n"
+        "**1. Summary**\n"
+        "URL: https://s.example\n"
+        "Description: S\n"
+        "Engines: DDGS, DuckDuckGo\n"
+        "\n---\n\n"
+        "**2. No engines key**\n"
+        "URL: https://n.example\n"
+        "Description: N\n"
+        "\n---\n\n"
     )
-    assert "**2. No engines key**\nURL: https://n.example\nDescription: N\n\n---" in text
     filters = service.calls[0][2]
     assert (filters.limit, filters.source, filters.country, filters.language) == (
         3,
@@ -168,3 +190,16 @@ async def test_single_page_unsafe_url_is_a_tool_error(client):
     )
     assert result.is_error
     assert "URL not allowed: scheme 'file' is not allowed" in result.content[0].text
+
+
+async def test_tool_info_logs_redact_query_and_url(client, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="features.web_search")
+    await client.call_tool("full_web_search", {"query": "SECRET-QUERY"})
+    await client.call_tool("get_web_search_summaries", {"query": "SECRET-QUERY"})
+    await client.call_tool(
+        "get_single_web_page_content", {"url": "https://example.com/?token=SECRET-URL"}
+    )
+    assert "SECRET-QUERY" not in caplog.text
+    assert "SECRET-URL" not in caplog.text

@@ -24,10 +24,19 @@ from .engines import (
     DuckDuckGoHtmlEngine,
     SearchEngine,
 )
-from .extraction import ContentExtractor
-from .filters import SearchFilters
+from .extraction import ContentExtractor, classify_extraction_error
+from .filters import SOURCES, SearchFilters
 from .fusion import fuse_results
-from .models import SearchResult
+from .models import (
+    EXTRACTION_ERROR_MESSAGES,
+    EngineOutcome,
+    EngineRole,
+    EngineStatus,
+    SearchExecutionError,
+    SearchResult,
+    SearchStatus,
+    exception_class_chain,
+)
 from .url_safety import URLGuard
 
 logger = logging.getLogger(__name__)
@@ -35,6 +44,18 @@ logger = logging.getLogger(__name__)
 HTTP_TIMEOUT_SECONDS = 15.0
 FALLBACK_TIMEOUT_SECONDS = 30.0
 PREVIEW_CHARS = 500
+ALL_SOURCES = frozenset(SOURCES)
+
+
+class _EngineRaisedTimeout(Exception):
+    """An engine raised TimeoutError itself, distinct from the provider's own time limit"""
+
+
+def engine_supports_source(engine: SearchEngine, source: str) -> bool:
+    """Whether an engine supports a source; test engines without a declaration support all"""
+    declared = getattr(engine, "supported_sources", None)
+    supported = frozenset(declared) if declared is not None else ALL_SOURCES
+    return source in supported
 
 
 class WebSearchService:
@@ -103,9 +124,14 @@ class WebSearchService:
         max_content_length: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Full web search with content extraction"""
-        logger.info(f"Starting comprehensive web search for: '{query}' with {filters}")
+        logger.info(
+            "full_web_search starting: query_chars=%d source=%s limit=%d",
+            len(query),
+            filters.source,
+            filters.limit,
+        )
 
-        results = await self._multi_engine_search(query, filters)
+        results, status, outcomes = await self._multi_engine_search(query, filters)
 
         if include_content:
             await self._extract_content_concurrent(results, max_content_length)
@@ -114,14 +140,20 @@ class WebSearchService:
             "query": query,
             "results": [r.to_dict() for r in results],
             "total_results": len(results),
-            "status": "success",
+            "status": status,
+            "engine_outcomes": [o.to_dict() for o in outcomes],
         }
 
     async def search_summaries(self, query: str, filters: SearchFilters) -> Dict[str, Any]:
         """Lightweight search returning only summaries"""
-        logger.info(f"Starting multi-engine search for summaries: '{query}' with {filters}")
+        logger.info(
+            "summaries starting: query_chars=%d source=%s limit=%d",
+            len(query),
+            filters.source,
+            filters.limit,
+        )
 
-        results = await self._multi_engine_search(query, filters)
+        results, status, outcomes = await self._multi_engine_search(query, filters)
 
         return {
             "query": query,
@@ -137,7 +169,8 @@ class WebSearchService:
                 for r in results
             ],
             "total_results": len(results),
-            "status": "success",
+            "status": status,
+            "engine_outcomes": [o.to_dict() for o in outcomes],
         }
 
     async def extract_single_page(self, url: str, max_content_length: Optional[int] = None) -> str:
@@ -147,7 +180,7 @@ class WebSearchService:
         Raises:
             UnsafeURLError: If the URL is not a public http(s) URL
         """
-        logger.info(f"Extracting content from: {url}")
+        logger.info("Extracting single page: url_chars=%d", len(url))
         return await self.extractor.extract(url, max_content_length or self.max_content_length)
 
     async def aclose(self) -> None:
@@ -155,19 +188,24 @@ class WebSearchService:
         await self.http_client.aclose()
         await self.browser.close()
 
-    async def _multi_engine_search(self, query: str, filters: SearchFilters) -> List[SearchResult]:
+    async def _multi_engine_search(
+        self, query: str, filters: SearchFilters
+    ) -> Tuple[List[SearchResult], SearchStatus, List[EngineOutcome]]:
         """
         Query the cheap engines in parallel and fuse their results; run the
-        fallback engine only when fewer than filters.limit results come back
+        fallback engine only when fewer than filters.limit results come back.
+        Returns results, response status, and all primary/fallback outcomes.
         """
-        lists = list(
+        runs = list(
             await asyncio.gather(
                 *[
-                    self._run_engine(engine, query, filters, self.engine_timeout)
+                    self._run_engine(engine, "primary", query, filters, self.engine_timeout)
                     for engine in self.engines
                 ]
             )
         )
+        outcomes = [outcome for outcome, _ in runs]
+        lists = [(outcome.engine, results) for outcome, results in runs]
         merged = fuse_results(lists)
 
         # The fallback scrapes a web results page, so it can't help other sources
@@ -175,40 +213,80 @@ class WebSearchService:
             len(merged) < filters.limit
             and self.fallback_engine is not None
             and filters.source == "web"
+            and engine_supports_source(self.fallback_engine, filters.source)
         ):
             logger.info(
                 f"{len(merged)} of {filters.limit} results; trying {self.fallback_engine.name}"
             )
-            lists.append(
-                await self._run_engine(
-                    self.fallback_engine, query, filters, FALLBACK_TIMEOUT_SECONDS
-                )
+            outcome, results = await self._run_engine(
+                self.fallback_engine,
+                "fallback",
+                query,
+                filters,
+                FALLBACK_TIMEOUT_SECONDS,
             )
+            outcomes.append(outcome)
+            lists.append((outcome.engine, results))
             merged = fuse_results(lists)
 
-        if not merged:
-            logger.warning("All search engines failed or returned nothing")
-        return merged[: filters.limit]
+        applicable = [o for o in outcomes if o.status != "unsupported"]
+        if not applicable:
+            raise SearchExecutionError("no_applicable_engine", outcomes)
+
+        succeeded = [o for o in applicable if o.status in ("success", "empty")]
+        if not succeeded:
+            raise SearchExecutionError("all_engines_failed", outcomes)
+
+        failed = [o for o in applicable if o.status in ("error", "timeout")]
+        results = merged[: filters.limit]
+        if failed:
+            status: SearchStatus = "partial"
+        elif results:
+            status = "success"
+        else:
+            status = "empty"
+
+        if not results:
+            logger.warning("Search completed with no results (status=%s)", status)
+        return results, status, outcomes
 
     @staticmethod
     async def _run_engine(
-        engine: SearchEngine, query: str, filters: SearchFilters, timeout: float
-    ) -> Tuple[str, List[SearchResult]]:
-        """Run one engine under a timeout; failures are logged and give no results"""
+        engine: SearchEngine,
+        role: EngineRole,
+        query: str,
+        filters: SearchFilters,
+        timeout: float,
+    ) -> Tuple[EngineOutcome, List[SearchResult]]:
+        """Run one engine under a timeout and record its outcome"""
+        if not engine_supports_source(engine, filters.source):
+            logger.info("Search engine %s does not support source %r", engine.name, filters.source)
+            return EngineOutcome(engine.name, role, "unsupported", 0), []
+
+        async def search_once() -> List[SearchResult]:
+            try:
+                return await engine.search(query, filters)
+            except TimeoutError as exc:
+                raise _EngineRaisedTimeout() from exc
+
         start = time.monotonic()
         try:
-            results = await asyncio.wait_for(engine.search(query, filters), timeout)
+            results = await asyncio.wait_for(search_once(), timeout)
+            if not isinstance(results, list):
+                raise TypeError("engine returned non-list results")
         except TimeoutError:
-            logger.warning(f"Search engine {engine.name} timed out after {timeout:g}s")
-            return engine.name, []
-        except Exception as e:
-            logger.warning(f"Search engine {engine.name} failed: {e!r}")
-            return engine.name, []
+            logger.warning("Search engine %s timed out after %gs", engine.name, timeout)
+            return EngineOutcome(engine.name, role, "timeout", 0), []
+        except Exception as exc:
+            logger.warning("Search engine %s failed: %s", engine.name, exception_class_chain(exc))
+            return EngineOutcome(engine.name, role, "error", 0), []
+
+        count = len(results)
+        status: EngineStatus = "success" if count else "empty"
         logger.info(
-            f"Search engine {engine.name}: {len(results)} results "
-            f"in {time.monotonic() - start:.2f}s"
+            f"Search engine {engine.name}: {count} results in {time.monotonic() - start:.2f}s"
         )
-        return engine.name, results
+        return EngineOutcome(engine.name, role, status, count), results
 
     async def _extract_content_concurrent(
         self, results: List[SearchResult], max_content_length: Optional[int]
@@ -222,14 +300,33 @@ class WebSearchService:
                 try:
                     content = await self.extractor.extract(result.url, max_length)
                     result.full_content = content
-                    result.content_preview = (
-                        content[:PREVIEW_CHARS] + "..." if len(content) > PREVIEW_CHARS else content
-                    )
-                    result.word_count = len(content.split())
-                    result.fetch_status = "success"
-                except Exception as e:
+                    if content.strip():
+                        result.content_preview = (
+                            content[:PREVIEW_CHARS] + "..."
+                            if len(content) > PREVIEW_CHARS
+                            else content
+                        )
+                        result.word_count = len(content.split())
+                        result.fetch_status = "success"
+                    else:
+                        result.full_content = ""
+                        result.content_preview = ""
+                        result.word_count = 0
+                        result.fetch_status = "empty"
+                    result.error_code = None
+                    result.error = None
+                except Exception as exc:
+                    result.full_content = ""
+                    result.content_preview = ""
+                    result.word_count = 0
                     result.fetch_status = "error"
-                    result.error = str(e)
-                    logger.warning(f"Content extraction failed for {result.url}: {e}")
+                    code = classify_extraction_error(exc)
+                    result.error_code = code
+                    result.error = EXTRACTION_ERROR_MESSAGES[code]
+                    logger.warning(
+                        "Content extraction failed: code=%s exceptions=%s",
+                        code,
+                        exception_class_chain(exc),
+                    )
 
         await asyncio.gather(*[extract_with_semaphore(r) for r in results])

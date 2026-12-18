@@ -15,7 +15,9 @@ from mcp.types import TextContent
 from mcp_service_kit.utils import inject_docstring, load_instruction
 
 from .filters import SearchFilters
+from .models import SearchExecutionError, exception_class_chain
 from .schemas import (
+    EngineOutcomeItem,
     PageContent,
     SearchResponse,
     SummaryResponse,
@@ -41,6 +43,31 @@ def engines_line(result: Dict[str, Any]) -> str:
     """'Engines: A, B' line for a result, or "" when it lists no engines"""
     engines = result.get("engines")
     return f"Engines: {', '.join(engines)}\n" if engines else ""
+
+
+def _log_failure(tool_name: str, code: str, exc: BaseException) -> None:
+    """Log a provider failure with only safe identifiers and exception class names"""
+    log = logger.error if code == "internal_error" else logger.warning
+    log(
+        "MCP tool %r failed: code=%s exceptions=%s",
+        tool_name,
+        code,
+        exception_class_chain(exc),
+    )
+
+
+def _internal_error(tool_name: str) -> ToolResult:
+    return error_envelope("internal_error", f"Tool '{tool_name}' failed with an internal error")
+
+
+def _search_failure_details(exc: SearchExecutionError) -> Dict[str, Any]:
+    return {
+        "reason": exc.reason,
+        "engine_outcomes": [
+            EngineOutcomeItem.model_validate(outcome.to_dict()).model_dump(mode="json")
+            for outcome in exc.outcomes
+        ],
+    }
 
 
 def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
@@ -69,7 +96,12 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
         filters = SearchFilters.from_tool_args(
             limit, top_n, recency_days, source, language, country
         )
-        logger.info(f"MCP tool full_web_search: query='{query}', {filters}")
+        logger.info(
+            "MCP tool full_web_search: query_chars=%d source=%s limit=%d",
+            len(query),
+            filters.source,
+            filters.limit,
+        )
 
         try:
             result = await web_search_service.search_and_extract(
@@ -78,7 +110,19 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
                 include_content=include_content,
                 max_content_length=max_content_length,
             )
+        except SearchExecutionError as exc:
+            try:
+                details = _search_failure_details(exc)
+            except Exception as detail_exc:
+                _log_failure("full_web_search", "internal_error", detail_exc)
+                return _internal_error("full_web_search")
+            _log_failure("full_web_search", "search_failed", exc)
+            return error_envelope("search_failed", str(exc), details)
+        except Exception as exc:
+            _log_failure("full_web_search", "internal_error", exc)
+            return _internal_error("full_web_search")
 
+        try:
             response_text = f"Search completed for '{result['query']}' with {result['total_results']} results:\n\n"
 
             for i, search_result in enumerate(result["results"], 1):
@@ -90,7 +134,10 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
                 if search_result.get("full_content"):
                     response_text += f"\n**Full Content:**\n{search_result['full_content']}\n"
                 elif search_result.get("fetch_status") == "error":
-                    response_text += f"\n**Content Extraction Failed:** {search_result.get('error') or 'Unknown error'}\n"
+                    response_text += (
+                        f"\n**Content Extraction Failed:** "
+                        f"{search_result.get('error') or 'Unknown error'}\n"
+                    )
 
                 response_text += "\n---\n\n"
 
@@ -100,9 +147,9 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
                 content=[TextContent(type="text", text=response_text)],
                 structured_content=model.model_dump(mode="json"),
             )
-        except Exception as e:  # a tool-level failure must be a machine-readable error result (R5)
-            logger.exception(f"MCP tool full_web_search failed for query='{query}'")
-            return error_envelope("search_failed", str(e))
+        except Exception as exc:
+            _log_failure("full_web_search", "internal_error", exc)
+            return _internal_error("full_web_search")
 
     @mcp.tool(output_schema=SummaryResponse.model_json_schema())
     @docstring_from("instructions_summaries.md")
@@ -119,11 +166,28 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
         filters = SearchFilters.from_tool_args(
             limit, top_n, recency_days, source, language, country
         )
-        logger.info(f"MCP tool get_web_search_summaries: query='{query}', {filters}")
+        logger.info(
+            "MCP tool get_web_search_summaries: query_chars=%d source=%s limit=%d",
+            len(query),
+            filters.source,
+            filters.limit,
+        )
 
         try:
             result = await web_search_service.search_summaries(query=query, filters=filters)
+        except SearchExecutionError as exc:
+            try:
+                details = _search_failure_details(exc)
+            except Exception as detail_exc:
+                _log_failure("get_web_search_summaries", "internal_error", detail_exc)
+                return _internal_error("get_web_search_summaries")
+            _log_failure("get_web_search_summaries", "search_failed", exc)
+            return error_envelope("search_failed", str(exc), details)
+        except Exception as exc:
+            _log_failure("get_web_search_summaries", "internal_error", exc)
+            return _internal_error("get_web_search_summaries")
 
+        try:
             response_text = f"Search summaries for '{result['query']}' with {result['total_results']} results:\n\n"
 
             for i, summary in enumerate(result["results"], 1):
@@ -141,9 +205,9 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
                 content=[TextContent(type="text", text=response_text)],
                 structured_content=model.model_dump(mode="json"),
             )
-        except Exception as e:
-            logger.exception(f"MCP tool get_web_search_summaries failed for query='{query}'")
-            return error_envelope("search_failed", str(e))
+        except Exception as exc:
+            _log_failure("get_web_search_summaries", "internal_error", exc)
+            return _internal_error("get_web_search_summaries")
 
     @mcp.tool(output_schema=PageContent.model_json_schema())
     @docstring_from("instructions_single_page.md")
@@ -151,12 +215,20 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
         url: str, max_content_length: Optional[int] = None
     ) -> ToolResult:
         """Extract content from a single webpage"""
-        logger.info(f"MCP tool get_single_web_page_content: url='{url}'")
+        logger.info("MCP tool get_single_web_page_content: url_chars=%d", len(url))
 
         try:
             content = await web_search_service.extract_single_page(
                 url=url, max_content_length=max_content_length
             )
+        except UnsafeURLError as exc:
+            _log_failure("get_single_web_page_content", "url_not_allowed", exc)
+            return error_envelope("url_not_allowed", f"URL not allowed: {exc}")
+        except Exception as exc:
+            _log_failure("get_single_web_page_content", "internal_error", exc)
+            return _internal_error("get_single_web_page_content")
+
+        try:
             model = build_page_content(url, content)
 
             response_text = f"**Page Content from: {url}**\n\n{content}\n\n"
@@ -167,9 +239,6 @@ def register_tool(mcp: FastMCP, web_search_service: WebSearchService) -> None:
                 content=[TextContent(type="text", text=response_text)],
                 structured_content=model.model_dump(mode="json"),
             )
-        except UnsafeURLError as e:
-            logger.warning(f"Blocked get_single_web_page_content for {url}: {e}")
-            return error_envelope("url_not_allowed", f"URL not allowed: {e}")
-        except Exception as e:
-            logger.warning(f"get_single_web_page_content failed for {url}: {e}")
-            return error_envelope("internal_error", str(e))
+        except Exception as exc:
+            _log_failure("get_single_web_page_content", "internal_error", exc)
+            return _internal_error("get_single_web_page_content")
