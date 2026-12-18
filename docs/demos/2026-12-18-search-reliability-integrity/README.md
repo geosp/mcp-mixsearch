@@ -22,7 +22,7 @@ recorded outputs below are from the repeat runs on the verified build.
   engine config DDGS `auto` + DuckDuckGo HTML primaries, Brave browser fallback, engine timeout 10 s,
   fallback timeout 30 s, HTTP timeout 15 s.
 - **After (verified source tree):** package `mcp-mixsearch 4.0.0` at commit
-  `4f6708b1c565a3e88e11e8895094edbec793660f` (branch `feat/30-search-reliability-integrity`, PR #31;
+  `b809b08792468ecf603120fcc6b39b5ca5f23bb2` (branch `feat/30-search-reliability-integrity`, PR #31;
   later commits are docs/tests only); Service Kit `0.4.1`; FastMCP `4.1.4`; `ddgs 9.16.1`;
   trafilatura `2.3.1`; no Brave API key. Target image tag `v4.0.0` is built by the owner after merge
   (ADR-0002); no local 4.0.0 image digest was built in this sandbox - the before digest remains the
@@ -70,22 +70,31 @@ retryability diagnostics.
 
 **After (deterministic suite + HTTP MCP live repeat):**
 
-- **Dynamic discovery live repeat:** AT-SPI query returned `status=partial`, 8 results, DDGS
-  `error/invalid_result` (`result_count=0`), DuckDuckGo `success` 8, `fallback=Brave/not_needed`,
-  0 relative URLs; OSWorld query returned `success` 6 (`DDGS empty`, DuckDuckGo 6, 0 relative URLs);
-  Who-T query returned `success` 5 (DDGS 5, DuckDuckGo 5, 0 relative URLs); GitHub API
-  `repos/xlang-ai/OSWorld` single page succeeded with 292 words, content starting `{` (pretty JSON);
-  Stack Overflow `67318357` returned `extraction_blocked` with `upstream_status=403` and safe message.
-- **Eager discovery live repeat:** AT-SPI query returned `success` 8 (DDGS 6, DuckDuckGo 8, 0 relative
-  URLs); OSWorld query `success` 6 (DDGS 6, DuckDuckGo 6, 0 relative URLs); Who-T query hit a live
-  provider outage and returned `search_failed` with safe structured diagnostics and request ID;
-  GitHub API `repos/google/googletest` succeeded with 285 words of pretty JSON; Stack Overflow
-  returned `extraction_blocked` with `upstream_status=403`.
+- **Dynamic discovery live repeat (`live_repeat.py`):** AT-SPI query returned `status=partial`, 8
+  results (`DDGS error/invalid_result result_count=0`, `DuckDuckGo success 8`), fallback
+  `Brave/not_needed`, 0 relative URLs; OSWorld query `status=partial`, 6 results (`DDGS
+  error/invalid_result`, `DuckDuckGo success 6`), 0 relative URLs; Who-T query `status=success`,
+  5 results (`DDGS success 5`, `DuckDuckGo success 5`), 0 relative URLs; GitHub API
+  `repos/xlang-ai/OSWorld` single page succeeded with 292 words and JSON content; Stack Overflow
+  `67318357` returned `extraction_blocked`, `upstream_status=403`, safe message and request ID.
+- **Eager discovery live repeat (`live_repeat.py`):** AT-SPI query `status=success`, 8 results
+  (`DDGS success 6`, `DuckDuckGo success 8`), 0 relative URLs; OSWorld query `status=success`,
+  6 results (`DDGS success 6`, `DuckDuckGo success 6`), 0 relative URLs; Who-T query
+  `status=partial`, 5 results (`DDGS error/invalid_result`, `DuckDuckGo success 5`), 0 relative URLs;
+  GitHub API `repos/xlang-ai/OSWorld` succeeded with 292 words and JSON content; Stack Overflow
+  returned `extraction_blocked`, `upstream_status=403`, safe message and request ID.
 - **DDGS invalid-row diagnosis:** the conservative row/URL validation rejects unusable/merged DDGS
   rows as `error/invalid_result`; service validation logs now include safe `validation_reasons` codes.
   A subsequent dynamic AT-SPI run returned DDGS `empty` instead of `invalid_result`, confirming
   provider variability; the upstream `ddgs` parser issue draft is recorded in the plan notes (not yet
   filed).
+- **Final independent review remediation:** malformed URLs are rejected per row without escaping
+  `asyncio.gather` (mixed valid/invalid and multi-engine fixtures pass through both search tool
+  interfaces); consent-only pages are blocked on HTTP and browser paths while legitimate
+  content+banner pages stay successful; DuckDuckGo redirect wrappers stay intact until the single
+  authoritative resolver validates/guards the target without destination requests; Playwright and
+  DDGS-wrapped timeouts are `timeout`/non-retryable; third-party exception tracebacks are URL-redacted;
+  search-engine-specific anti-bot selectors are separate from general webpage extraction selectors.
 - **Behavior verified offline and live:** engine outcomes carry required
   `error_code`/`retryable`/`upstream_status`; both search tools and `search_failed` details include
   explicit `fallback` and `request_id`; accepted rows determine `result_count` (all-rejected ->
