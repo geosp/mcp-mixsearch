@@ -22,7 +22,7 @@ recorded outputs below are from the repeat runs on the verified build.
   engine config DDGS `auto` + DuckDuckGo HTML primaries, Brave browser fallback, engine timeout 10 s,
   fallback timeout 30 s, HTTP timeout 15 s.
 - **After (verified source tree):** package `mcp-mixsearch 4.0.0` at commit
-  `b809b08792468ecf603120fcc6b39b5ca5f23bb2` (branch `feat/30-search-reliability-integrity`, PR #31;
+  `c307aba6f29bf92b516427ae19dad842fa5c4d70` (branch `feat/30-search-reliability-integrity`, PR #31;
   later commits are docs/tests only); Service Kit `0.4.1`; FastMCP `4.1.4`; `ddgs 9.16.1`;
   trafilatura `2.3.1`; no Brave API key. Target image tag `v4.0.0` is built by the owner after merge
   (ADR-0002); no local 4.0.0 image digest was built in this sandbox - the before digest remains the
@@ -70,19 +70,23 @@ retryability diagnostics.
 
 **After (deterministic suite + HTTP MCP live repeat):**
 
-- **Dynamic discovery live repeat (`live_repeat.py`):** AT-SPI query returned `status=partial`, 8
-  results (`DDGS error/invalid_result result_count=0`, `DuckDuckGo success 8`), fallback
-  `Brave/not_needed`, 0 relative URLs; OSWorld query `status=partial`, 6 results (`DDGS
-  error/invalid_result`, `DuckDuckGo success 6`), 0 relative URLs; Who-T query `status=success`,
-  5 results (`DDGS success 5`, `DuckDuckGo success 5`), 0 relative URLs; GitHub API
-  `repos/xlang-ai/OSWorld` single page succeeded with 292 words and JSON content; Stack Overflow
-  `67318357` returned `extraction_blocked`, `upstream_status=403`, safe message and request ID.
-- **Eager discovery live repeat (`live_repeat.py`):** AT-SPI query `status=success`, 8 results
-  (`DDGS success 6`, `DuckDuckGo success 8`), 0 relative URLs; OSWorld query `status=success`,
-  6 results (`DDGS success 6`, `DuckDuckGo success 6`), 0 relative URLs; Who-T query
-  `status=partial`, 5 results (`DDGS error/invalid_result`, `DuckDuckGo success 5`), 0 relative URLs;
-  GitHub API `repos/xlang-ai/OSWorld` succeeded with 292 words and JSON content; Stack Overflow
-  returned `extraction_blocked`, `upstream_status=403`, safe message and request ID.
+- **Dynamic discovery live repeat (`live_repeat.py`):** AT-SPI query returned `status=partial`,
+  6 results (`DDGS success 6`, `DuckDuckGo error/rate_limited upstream_status=202`, fallback
+  `Brave attempted/execution_failed`), 0 relative URLs, 4851 ms; OSWorld query `status=success`, 6
+  results (`DDGS empty`, `DuckDuckGo success 6`), 0 relative URLs, 2669 ms; Who-T query
+  `status=partial`, 5 results (`DDGS error/invalid_result`, `DuckDuckGo success 5`), 0 relative URLs,
+  2109 ms; GitHub API `repos/xlang-ai/OSWorld` single page succeeded with 292 words and JSON content,
+  432 ms; Stack Overflow `67318357` returned `extraction_blocked`, `upstream_status=403`, safe
+  message and request ID, 232 ms.
+
+- **Eager discovery live repeat (`live_repeat.py`):** AT-SPI query `status=partial`, 8 results
+  (`DDGS` error `invalid_result`; `DuckDuckGo` success 8), 0 relative URLs, 1618 ms; OSWorld query
+  `status=partial`, 6 results (`DDGS` error `invalid_result`; `DuckDuckGo` success 6), 0 relative
+  URLs, 1389 ms; Who-T query `status=partial`, 5 results (`DDGS` error `invalid_result`; `DuckDuckGo`
+  success 5), 0 relative URLs, 1985 ms; GitHub API `repos/xlang-ai/OSWorld` single page succeeded
+  with 292 words and JSON content, 394 ms; Stack Overflow returned `extraction_blocked`,
+  `upstream_status=403`, safe message and request ID, 175 ms.
+
 - **DDGS invalid-row diagnosis:** the conservative row/URL validation rejects unusable/merged DDGS
   rows as `error/invalid_result`; service validation logs now include safe `validation_reasons` codes.
   A subsequent dynamic AT-SPI run returned DDGS `empty` instead of `invalid_result`, confirming
