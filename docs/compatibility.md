@@ -130,7 +130,8 @@ sha/digest if you need to stay on 2.0.0.
    media types fail safely without browser fallback.
    Browser fallback now runs only when HTTP extraction yields no usable extracted content after
    stripping scripts/styles/noscript placeholders and consent banners; the previous short-content
-   threshold fallback is gone. Plain `text/*`/XML (including `+xml`) stays raw.
+   threshold fallback is gone. Plain `text/*` and non-image XML (including RSS/Atom `+xml`) stay raw;
+   `application/xhtml+xml` uses HTML extraction and `image/svg+xml` is a binary failure.
 
 5. **Discard incompatible consumer caches and roll back together.** Invalidate caches keyed to 3.0.0
    schemas/error states; on rollback switch consumers to a 3.0-compatible/tolerant schema before or

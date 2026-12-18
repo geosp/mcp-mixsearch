@@ -84,10 +84,14 @@ def _media_type(response: httpx.Response) -> str:
 
 def _looks_like_html(text: str) -> bool:
     lowered = text.lstrip("\ufeff \t\r\n").lower()
-    if lowered.startswith(("<?xml", "<!--")):
+    if lowered.startswith("<?xml"):
         return "<html" in lowered or "<!doctype html" in lowered
-    return lowered.startswith(
-        ("<!doctype", "<html", "<head", "<body", "<article", "<main", "<div", "<p")
+    return bool(
+        re.match(
+            r"\s*(?:<!--.*?-->\s*)?<(?:!doctype\s+html|html|head|body|article|main|div|p|h[1-6]|section|table|ul|ol|form)\b",
+            lowered,
+            re.DOTALL,
+        )
     )
 
 
@@ -121,16 +125,22 @@ class ContentExtractor:
             await self._guard.check(url)
             content, allow_browser = await self._extract_with_http(url)
             if allow_browser:
+                browser_started = time.monotonic()
                 try:
                     content = await self._extract_with_browser(url)
-                except Exception as exc:
-                    logger.warning(
-                        "extraction browser fetch failed: request_id=%s code=%s duration_ms=%.1f",
-                        current_request_id(),
-                        classify_extraction_error(exc),
-                        (time.monotonic() - started) * 1000,
-                    )
+                except ExtractionError:
                     raise
+                except Exception as exc:
+                    code = classify_extraction_error(exc)
+                    logger.warning(
+                        "extraction browser fetch failed: request_id=%s result_index=%s url=%s code=%s duration_ms=%.1f",
+                        request_id,
+                        result_index,
+                        safe_url,
+                        code,
+                        (time.monotonic() - browser_started) * 1000,
+                    )
+                    raise ExtractionError(code) from exc
             if max_length and len(content) > max_length:
                 logger.info(
                     "content truncation: request_id=%s result_index=%s original_chars=%d max_chars=%d duration_ms=%.1f",
@@ -245,7 +255,11 @@ class ContentExtractor:
 
         if (
             media_type in ("text/plain", "text/markdown", "application/xml", "text/xml")
-            or (media_type.endswith("+xml") and media_type != "application/xhtml+xml")
+            or (
+                media_type.endswith("+xml")
+                and media_type != "application/xhtml+xml"
+                and not media_type.startswith("image/")
+            )
             or (media_type.startswith("text/") and media_type != "text/html")
         ):
             logger.info(

@@ -276,6 +276,9 @@ async def test_single_page_extraction_codes(handler, expected_code, expected_mes
         ("https://[invalid", "URL is malformed"),
         ("https://example.com:badport/a", "URL is malformed"),
         ("https://example.com:99999/a", "URL is malformed"),
+        ("https://example.com/\x00bad", "URL is malformed"),
+        ("https://example.com/\nbad", "URL is malformed"),
+        ("https://" + "a" * 70 + ".com/a", "URL has an invalid host"),
     ],
 )
 async def test_single_page_malformed_urls_are_url_not_allowed_not_internal_error(

@@ -389,3 +389,22 @@ the conservative heuristic reduce results until the parser is fixed.
 
 The 4.0.0 contract is unchanged. Service Kit remains 0.4.1. Remaining documented limitations: upstream
 `ddgs` parser issue draft not filed; provider variability in live repeat; DNS rebinding caveat.
+
+## Post-review hardening (F1-F6 final2)
+
+- URL parsing rejects whitespace/control/NUL characters and invalid-IDNA/overlong host labels in both
+  `URLGuard` and `ProviderURLResolver`; resolver/guard parse errors are converted to `UnsafeURLError`
+  so single-page malformed URLs return `url_not_allowed` and search result rows are isolated per row.
+- `ProviderURLResolver.resolve` iterates nested provider wrappers (e.g. `/l/?uddg=https://search.brave.com/go/v1/...`
+  or nested DuckDuckGo wrappers) with bounded unwrap/probe counts, rejecting unresolved provider 2xx
+  responses and guarding external targets without fetching them.
+- `image/svg+xml` is treated as binary failure (`extraction_failed`), not raw XML; `application/xhtml+xml`
+  uses HTML extraction; non-image XML (`application/xml`, `text/xml`, RSS/Atom `+xml`) stays raw.
+- `html_looks_blocked` ignores noscript marker phrases when legitimate body content exists but still
+  blocks noscript-only challenge pages; consent-only pages remain blocked while content+banner pages
+  stay success (common `.cookie-banner`, `#cookie-notice` selectors added).
+- Browser parser failures are wrapped as `ExtractionError("extraction_failed")` (not raw
+  internal_error); browser fallback logs include `result_index`; HTML sniff accepts fragments/comments
+  and strips comments before trafilatura.
+- Third-party URL redaction is case-insensitive for `HTTP(S)://` and protocol-relative URLs; docs now
+  match behavior (`url` non-empty public, proxy parity apart from per-call fields, XHTML/XML/SVG rules).

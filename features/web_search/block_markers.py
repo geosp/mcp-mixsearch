@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment
 
 SHORT_PAGE_CHARS = 2000
 
@@ -87,10 +87,12 @@ def _remove_consent_elements(soup: BeautifulSoup) -> None:
 
 
 def clean_html_for_extraction(html: str) -> str:
-    """Remove scripts, styles, noscript placeholders and consent banners before extraction."""
+    """Remove scripts, styles, noscript placeholders, comments and consent banners."""
     soup = BeautifulSoup(html or "", "lxml")
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
+    for comment in soup.find_all(string=lambda text: isinstance(text, Comment)):
+        comment.extract()
     _remove_consent_elements(soup)
     return str(soup)
 
@@ -106,13 +108,16 @@ def html_looks_blocked(html: str) -> bool:
     consent_elements: list[Any] = []
     for selector in CONSENT_SELECTORS:
         consent_elements.extend(container.select(selector))
-    if not consent_elements:
-        return short_text_looks_blocked(container.get_text(" ", strip=True))
     for element in consent_elements:
         element.decompose()
+    noscript_text = " ".join(tag.get_text(" ", strip=True) for tag in soup.find_all("noscript"))
+    for tag in soup.find_all("noscript"):
+        tag.decompose()
     remaining = container.get_text(" ", strip=True)
     if not remaining.strip():
-        return True  # consent-only page
+        if consent_elements:
+            return True
+        return short_text_looks_blocked(noscript_text)
     return short_text_looks_blocked(remaining)
 
 

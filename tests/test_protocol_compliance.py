@@ -304,6 +304,21 @@ async def test_extraction_states_over_wire(transport: str):
                 assert "**Content Extraction Failed:** Could not extract page content" in (
                     extraction_failed.content[0].text
                 )
+                assert "Status: success" in extraction_failed.content[0].text
+                assert "Engine outcomes:" in extraction_failed.content[0].text
+                assert "Fallback:" in extraction_failed.content[0].text
+                assert "Request ID:" in extraction_failed.content[0].text
+                crash = await _invoke(
+                    c,
+                    "full_web_search",
+                    {"query": "service_crash", "limit": 1, "include_content": False},
+                )
+                assert not crash.is_error
+                outcomes = {o["engine"]: o for o in crash.structured_content["engine_outcomes"]}
+                assert outcomes["Primary"]["status"] == "error"
+                assert outcomes["Primary"]["error_code"] == "invalid_result"
+                assert outcomes["Flaky"]["status"] == "success"
+                assert crash.structured_content["results"]
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])

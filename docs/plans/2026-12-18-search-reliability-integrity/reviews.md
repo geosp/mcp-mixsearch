@@ -203,3 +203,17 @@ Report: [raw/impl-review-pr31-02-fresh-full-diff.md](../../reviews/2026-12-18-se
 | R3-5 | Major | Short legitimate pages with common cookie banners outside narrow selectors (`.cookie-banner`, `#cookie-notice`) were falsely blocked. | fixed: expanded `CONSENT_SELECTORS`; short content+banner tests added while consent-only remains blocked |
 | R3-6 | Major | Live repeat record had no after latency data and `live_repeat.py` could not measure it. | fixed: live_repeat records per-query `elapsed_ms`; demo after-observations include measured latency for dynamic/eager runs |
 | R3-7 | Nit | Stale "filed/linked" upstream ddgs issue wording; vacuous boilerplate assertion; summaries tool instructions missing 4.0.0 diagnostics fields/footer. | fixed: plan/notes/reviews wording now says draft not filed; extraction boilerplate assertion checks actual fixture text; instructions_summaries updated |
+
+## 2026-12-18 · impl-review · PR #31 full diff · round 4 · passed
+Post-correction fresh full-diff review (HEAD `aa9d0b7`) ✅
+Report: [raw/impl-review-pr31-03-final2-full-diff.md](../../reviews/2026-12-18-search-reliability-integrity/raw/impl-review-pr31-03-final2-full-diff.md)
+
+| ID | Severity | Finding | Resolution |
+| --- | --- | --- | --- |
+| F1 | Major | Control/NUL/newline, invalid-IDNA/overlong-label and bad-port URLs could bypass guard/resolver and become internal errors or advertised values. | fixed: URLGuard/resolver reject unsafe chars, validate ports/IDNA, convert parse failures to UnsafeURLError; malformed single-page and mixed-row/engine regression tests added |
+| F2 | Major | Nested provider wrappers could return unresolved wrapper URLs with zero probes. | fixed: resolver loops nested `/l/?uddg=`/provider wrappers with bounded unwrap/probe counts; tests cover nested Brave and DuckDuckGo wrappers |
+| F3 | Major | Short legitimate HTML with `<noscript>Please enable JavaScript and cookies to continue</noscript>` was falsely blocked. | fixed: block detection evaluates remaining body content, defers noscript markers to noscript-only pages; short-content+noscript and noscript-only tests added |
+| F4 | Major | `image/svg+xml` hit raw `+xml` branch and returned success; docs contradicted routing rules. | fixed: image/* excluded from raw XML (`extraction_failed`), XHTML routes through HTML; tool-contract/compatibility updated and SVG test added |
+| F5 | Major | Browser parser failures escaped as ValueError/internal_error instead of `extraction_failed`. | fixed: browser fallback wraps unexpected exceptions as `ExtractionError(classify_extraction_error(exc))`; browser parser-failure test added; fallback log includes `result_index` |
+| F6 | Major | Third-party traceback redaction was case-sensitive (`HTTPS://`, uppercase protocol-relative leaked). | fixed: case-insensitive URL regex; synthetic uppercase/protocol-relative secret test added |
+| F7 | Nit | Browser failure log omitted `result_index`; HTML sniff missed fragments/comments; docs stale url/proxy/XML wording; protocol service_crash/footer/concurrent request-id coverage gaps. | fixed: log fields, fragment/comment sniff + comment stripping, docs updated, protocol service_crash partial and footer assertions added, concurrent tool request-id log test added |

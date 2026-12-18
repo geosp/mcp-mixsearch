@@ -37,6 +37,24 @@ class UnsafeURLError(ValueError):
     """Raised when a URL is not a public http(s) URL"""
 
 
+def _has_unsafe_chars(value: str) -> bool:
+    return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
+def _validate_host_value(host: str) -> None:
+    try:
+        import ipaddress as _ip
+
+        _ip.ip_address(host)
+        return
+    except ValueError:
+        pass
+    try:
+        host.encode("idna")
+    except (UnicodeError, ValueError) as exc:
+        raise UnsafeURLError("URL has an invalid host") from exc
+
+
 async def resolve_host(host: str) -> List[str]:
     """Resolve a hostname to its IP addresses"""
     loop = asyncio.get_running_loop()
@@ -66,15 +84,15 @@ class URLGuard:
         self._cache: Dict[str, Tuple[bool, float]] = {}
 
     async def check(self, url: str) -> None:
-        """
-        Raise UnsafeURLError unless url is a public http(s) URL
-        """
+        """Raise UnsafeURLError unless url is a public http(s) URL."""
+        if not isinstance(url, str) or not url.strip() or _has_unsafe_chars(url):
+            raise UnsafeURLError("URL is malformed")
         try:
             parts = urlsplit(url)
         except (ValueError, TypeError, UnicodeError) as exc:
             raise UnsafeURLError("URL is malformed") from exc
         scheme = parts.scheme.lower()
-        if scheme not in ALLOWED_SCHEMES:
+        if scheme not in ("http", "https"):
             raise UnsafeURLError(
                 f"scheme '{scheme or '(none)'}' is not allowed, only http and https"
             )
@@ -87,6 +105,7 @@ class URLGuard:
             raise UnsafeURLError("URL has no host")
         if port is not None and not (1 <= port <= 65535):
             raise UnsafeURLError("URL has an invalid port")
+        _validate_host_value(host)
         if self.allow_private:
             return
         if not await self._is_public_host(host):
@@ -105,7 +124,7 @@ class URLGuard:
 
         try:
             addresses = await self._resolver(host)
-        except OSError as e:
+        except (OSError, UnicodeError, ValueError) as e:
             raise UnsafeURLError(f"could not resolve host '{host}'") from e
         if not addresses:
             raise UnsafeURLError(f"could not resolve host '{host}'")
@@ -175,6 +194,8 @@ class ProviderURLResolver:
         self.relative_origins = dict(relative_origins or RELATIVE_PROVIDER_ORIGINS)
 
     def _validated_parts(self, url: str) -> SplitResult:
+        if not isinstance(url, str) or not url.strip() or _has_unsafe_chars(url):
+            raise UnsafeURLError("result URL is malformed")
         try:
             parts = urlsplit(url)
             scheme = parts.scheme.lower()
@@ -186,6 +207,13 @@ class ProviderURLResolver:
             raise UnsafeURLError("result URL is not an allowed absolute http(s) URL")
         if port is not None and not (1 <= port <= 65535):
             raise UnsafeURLError("result URL has an invalid port")
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            try:
+                host.encode("idna")
+            except (UnicodeError, ValueError) as exc:
+                raise UnsafeURLError("result URL has an invalid host") from exc
         return parts
 
     def _unwrap_uddg(self, url: str) -> Optional[str]:
@@ -206,7 +234,7 @@ class ProviderURLResolver:
         if not isinstance(url, str):
             raise UnsafeURLError("result URL is not a string")
         raw = url.strip()
-        if not raw or any(ch.isspace() for ch in raw):
+        if not raw or any(ch.isspace() for ch in raw) or _has_unsafe_chars(raw):
             raise UnsafeURLError("result URL is malformed")
 
         if raw.startswith("/") and not raw.startswith("//"):
@@ -254,24 +282,35 @@ class ProviderURLResolver:
 
     async def resolve(self, url: object) -> str:
         """Return a validated absolute URL or raise UnsafeURLError/URLResolutionTimeout."""
-        candidate, needs_probe, provider_redirect = self._prepare(url)
-        if not needs_probe:
-            await self._guard.check(candidate)
-            return candidate
-
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.resolution_timeout_seconds
-        current = candidate
-        for hop in range(self.max_hops):
+        current_input: object = url
+        probes = 0
+        unwraps = 0
+        while True:
+            candidate, needs_probe, provider_redirect = self._prepare(current_input)
+            if not needs_probe:
+                if provider_redirect:
+                    unwraps += 1
+                    if unwraps > self.max_hops:
+                        raise UnsafeURLError("provider redirect exceeded hop limit")
+                    current_input = candidate
+                    continue
+                await self._guard.check(candidate)
+                return candidate
+
+            if probes >= self.max_hops:
+                raise UnsafeURLError("provider redirect exceeded hop limit")
+            probes += 1
             remaining = deadline - loop.time()
             if remaining <= 0:
                 raise URLResolutionTimeout("provider redirect resolution budget expired")
-            await self._guard.check(current)
+            await self._guard.check(candidate)
             try:
                 async with self._semaphore:
                     async with asyncio.timeout(min(self.hop_timeout_seconds, remaining)):
                         async with self._http.stream(
-                            "GET", current, follow_redirects=False
+                            "GET", candidate, follow_redirects=False
                         ) as response:
                             status = response.status_code
                             location = response.headers.get("location")
@@ -281,28 +320,13 @@ class ProviderURLResolver:
             if 300 <= status < 400:
                 if not location:
                     raise UnsafeURLError("redirect response has no location")
-                next_url = str(urljoin(current, location))
+                next_url = str(urljoin(candidate, location))
                 self._validated_parts(next_url)
                 if not self._is_provider_redirect_url(next_url):
                     await self._guard.check(next_url)
                     return next_url
-                next_parts = urlsplit(next_url)
-                if (
-                    next_parts.hostname or ""
-                ).lower() == "duckduckgo.com" and next_parts.path.startswith("/l/"):
-                    target = self._unwrap_uddg(next_url)
-                    if target is None:
-                        raise UnsafeURLError("redirect wrapper has no target")
-                    await self._guard.check(target)
-                    return target
-                if hop >= self.max_hops - 1:
-                    raise UnsafeURLError("provider redirect exceeded hop limit")
-                current = next_url
+                current_input = next_url
                 continue
             if 200 <= status < 300:
-                if self._is_provider_redirect_url(current):
-                    raise UnsafeURLError("provider redirect did not redirect")
-                return current
+                raise UnsafeURLError("provider redirect did not redirect")
             raise UnsafeURLError("provider redirect returned an unusable status")
-
-        raise UnsafeURLError("provider redirect exceeded hop limit")

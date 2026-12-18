@@ -669,6 +669,9 @@ async def test_malformed_urls_are_isolated_without_terminating_search():
                 _result("bad-port", "https://example.com:badport/a"),
                 _result("port-out-of-range", "https://example.com:99999/a"),
                 _result("private", "http://intranet.internal/secret"),
+                _result("control", "https://example.com/\x00bad"),
+                _result("newline", "https://example.com/\nbad"),
+                _result("idna", "https://" + "a" * 70 + ".com/bad"),
                 _result("good", "https://good.example/a"),
             ]
 
@@ -735,6 +738,9 @@ async def test_resolver_rejects_malformed_urls_without_raising(guard):
             "https://[invalid",
             "https://example.com:badport/a",
             "https://example.com:99999/a",
+            "https://example.com/\x00bad",
+            "https://example.com/\nbad",
+            "https://" + "a" * 70 + ".com/bad",
         ):
             assert resolver.needs_network_probe(malformed) is False
             with pytest.raises(UnsafeURLError):
@@ -805,7 +811,10 @@ async def test_third_party_exception_tracebacks_are_redacted(caplog):
     ]
     caplog.set_level(logging.INFO)
     configure_third_party_logging()
-    secret_url = "https://user:pass@secret.example/private/path?token=SECRET-TB"
+    secret_url = (
+        "HTTPS://user:pass@secret.example/private/path?token=SECRET-TB "
+        "//SECRET.EXAMPLE/private?token=SECRET-PROTO"
+    )
     try:
         raise RuntimeError(f"request failed for {secret_url}")
     except RuntimeError:
@@ -813,7 +822,7 @@ async def test_third_party_exception_tracebacks_are_redacted(caplog):
             logger.exception("provider failed for %s", secret_url)
             logger.error("ordinary %s", secret_url)
             logger.warning("traceback test", exc_info=True)
-    assert "SECRET-TB" not in caplog.text
+    assert "SECRET-TB" not in caplog.text and "SECRET-PROTO" not in caplog.text
     assert "user:pass" not in caplog.text
     assert "/private/path" not in caplog.text
     assert "token=" not in caplog.text
@@ -879,3 +888,59 @@ async def test_resolver_unwraps_ddg_location_target_without_fetching_it(guard):
         resolver = ProviderURLResolver(client, guard, max_hops=2)
         assert await resolver.resolve("/go/v1/abc") == "https://example.com/target"
     assert len(calls) == 1
+
+
+async def test_resolver_unwraps_nested_provider_wrappers(guard):
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if request.url.host == "search.brave.com":
+            return httpx.Response(302, headers={"location": "https://target.example/final"})
+        raise AssertionError("unexpected request")
+
+    inner = "https://search.brave.com/go/v1/nested"
+    from urllib.parse import quote
+
+    wrapped = "/l/?uddg=" + quote(inner, safe="")
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=3)
+        assert await resolver.resolve(wrapped) == "https://target.example/final"
+    assert len(calls) == 1
+
+    nested_ddg = "https://duckduckgo.com/l/?uddg=" + quote("https://example.com/final", safe="")
+    wrapped2 = "/l/?uddg=" + quote(nested_ddg, safe="")
+    calls2 = []
+
+    def handler2(request: httpx.Request):
+        calls2.append(str(request.url))
+        raise AssertionError("nested wrappers must not be fetched")
+
+    async with mock_client(handler2, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=3)
+        assert await resolver.resolve(wrapped2) == "https://example.com/final"
+    assert calls2 == []
+
+
+async def test_concurrent_tool_calls_have_distinct_correlated_request_ids(caplog):
+    from fastmcp import Client, FastMCP
+
+    from features.web_search.tool import register_tool
+
+    engine = FakeEngine("Good", [_result("Kept", "https://good.example/a")])
+    service = _service([engine])
+    mcp = FastMCP("test")
+    register_tool(mcp, service)
+    caplog.set_level(logging.INFO, logger="features.web_search")
+    try:
+        async with Client(mcp) as client:
+            first, second = await asyncio.gather(
+                client.call_tool("get_web_search_summaries", {"query": "q"}),
+                client.call_tool("get_web_search_summaries", {"query": "q2"}),
+            )
+    finally:
+        await service.aclose()
+    ids = [first.structured_content["request_id"], second.structured_content["request_id"]]
+    assert len(set(ids)) == 2
+    for request_id in ids:
+        assert f"request_id={request_id}" in caplog.text

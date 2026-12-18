@@ -292,3 +292,4 @@ Deliver on `feat/30-search-reliability-integrity` in three reviewed phases with 
   provider-specific search-engine marker selectors separated from webpage selectors; Playwright and
   DDGS-wrapped timeouts classified non-retryable; third-party `httpx`/`httpcore` logs suppressed and
   exception tracebacks URL-redacted. Contract stays 4.0.0; Service Kit stays 0.4.1.
+- 2026-12-18 · Post-review hardening: reject control/IDNA-invalid URLs at guard/resolver boundaries; resolve nested provider wrappers and reject unresolved provider 2xx; guard direct private result URLs; treat XHTML as HTML and image/svg+xml as binary; ignore noscript markers when content exists; wrap browser parser failures; case-insensitive URL traceback redaction; docs/tests updated. Contract remains 4.0.0.

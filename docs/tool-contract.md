@@ -15,8 +15,9 @@ Breaking changes from 2.0.0 and migration steps are in [compatibility.md](compat
 The server defaults to **dynamic discovery**: only `search_tools` and `call_tool` are advertised; find
 a tool by name with `search_tools`, then invoke it through `call_tool`. Set `MCP_TOOL_DISCOVERY=eager`
 to restore the direct catalog (all three tools advertised and directly callable). Success payloads and
-error envelopes are identical in both modes; a proxied result is unwrapped (the object payload is the
-model itself, never `{"result": …}`) and equals the direct call. Works over stdio and Streamable HTTP.
+error envelopes are identical in both modes apart from per-call fields (`request_id`,
+`retrieved_at`); a proxied result is unwrapped (the object payload is the model itself, never
+`{"result": …}`) and matches the direct call. Works over stdio and Streamable HTTP.
 
 ## Search status and engine outcomes
 
@@ -106,7 +107,7 @@ Top-level fields above, plus result items:
 | Field | Type | Notes |
 | --- | --- | --- |
 | `title` | string | Empty string if an engine omitted it; never null |
-| `url` | string | Empty string if an engine omitted it; never null |
+| `url` | string | Validated absolute http(s) public URL; malformed/private/relative/unresolvable rows are dropped before fusion, never empty or null |
 | `description` | string | Empty string if an engine omitted it; never null |
 | `engines` | array of string | Labels of engines that contributed this result, `[]` if none |
 | `published_date` | string \| null | Engine-provided publication date verbatim (e.g. `"2 days ago"` or ISO 8601), or null; never a retrieval time. When several engines returned the same URL it is the first date any supplied |
@@ -143,10 +144,10 @@ Content-type routing (HTTP status/media type, validated before parsing; binary/u
 | --- | --- | --- |
 | 204, 200 empty body | none | `fetch_status="empty"`, no browser |
 | `application/json`, `*+json` | pretty-printed JSON text in `full_content` | success; malformed JSON -> `extraction_failed`; no trafilatura/browser |
-| `text/plain`, `text/markdown`, other non-HTML `text/*`, `application/xml`, `text/xml` | decoded raw text (no JSON sniffing, no marker scan) | success/empty |
+| `text/plain`, `text/markdown`, other non-HTML `text/*`, `application/xml`, `text/xml` and non-image `*+xml` (e.g. RSS/Atom) | decoded raw text (no JSON sniffing, no marker scan) | success/empty |
 | `text/html`, `application/xhtml+xml` | trafilatura markdown | challenge/consent markers -> `blocked`; empty JS shell may try browser; empty -> `empty` |
 | missing/unparseable `Content-Type` | HTML extraction only if HTML-like markup, else `extraction_failed` | no browser for non-HTML |
-| binary/unknown (`application/pdf`, `application/octet-stream`, `image/*`, ...) | none | `extraction_failed`; no browser |
+| binary/unknown (`application/pdf`, `application/octet-stream`, `image/*` including `image/svg+xml`, ...) | none | `extraction_failed`; no browser |
 | HTTP 401/403/429 or challenge/consent HTML | none | `blocked`; no browser fallback |
 | HTTP 202 or other non-2xx | none | `fetch_failed` (202 also `fetch_failed`); no browser fallback |
 | timeout | none | `timeout` |

@@ -569,3 +569,95 @@ async def test_xhtml_challenge_is_blocked_and_xhtml_article_extracts(guard):
         )
     assert "robot uprising" in content
     assert browser.pages_opened == 0
+
+
+async def test_short_legit_content_with_noscript_phrase_is_not_blocked(guard):
+    body = (
+        "<html><body><article><p>Real article content.</p></article>"
+        "<noscript>Please enable JavaScript and cookies to continue</noscript></body></html>"
+    )
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=body),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/short"
+        )
+    assert "Real article content" in content
+    assert browser.pages_opened == 0
+
+
+async def test_noscript_only_challenge_page_is_blocked(guard):
+    body = (
+        "<html><body><noscript>Please enable JavaScript and cookies to continue"
+        "</noscript></body></html>"
+    )
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=body),
+        guard,
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, FakeBrowser(), guard, lambda: "agent").extract(
+                "https://example.com/challenge"
+            )
+    assert exc_info.value.error_code == "blocked"
+
+
+async def test_svg_xml_is_binary_failure_not_raw_text(guard):
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(
+            200,
+            headers={"content-type": "image/svg+xml"},
+            text="<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+        ),
+        guard,
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/image.svg"
+            )
+    assert exc_info.value.error_code == "extraction_failed"
+    assert browser.pages_opened == 0
+
+
+async def test_browser_parser_failure_is_classified_extraction_failed(guard, monkeypatch):
+    from features.web_search import extraction as extraction_module
+
+    real = extraction_module.html_to_text
+
+    def flaky(html: str, url: str | None = None) -> str:
+        if "browser-bad" in html:
+            raise ValueError("parser failure")
+        return real(html, url)
+
+    monkeypatch.setattr(extraction_module, "html_to_text", flaky)
+    shell = "<html><body><div id='root'></div></body></html>"
+    page = FakePage(html="<html><body>browser-bad content</body></html>")
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=shell),
+        guard,
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, FakeBrowser(page), guard, lambda: "agent").extract(
+                "https://example.com/broken"
+            )
+    assert exc_info.value.error_code == "extraction_failed"
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    [b"<h1>Heading</h1><p>Some text</p>", b"<!-- note --><div>Body text</div>"],
+)
+async def test_missing_content_type_sniffs_html_fragments(guard, fragment):
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(200, content=fragment),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/fragment"
+        )
+    assert content
+    assert browser.pages_opened == 0
