@@ -1,12 +1,12 @@
 ---
 title: Search reliability, result integrity and structured diagnostics
-status: draft
+status: approved
 created: 2026-12-18
 updated: 2026-12-18
 risk: rigorous
 triggers: [public-contract, security, architecture, migration, concurrency]
 design_review: { status: passed, rounds: 2, last: 2026-12-18 }
-approved: null
+approved: 2026-12-18
 adr_review: null
 ---
 

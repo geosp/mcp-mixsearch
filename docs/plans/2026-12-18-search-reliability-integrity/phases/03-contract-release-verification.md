@@ -1,13 +1,13 @@
 ---
 phase: 3
 title: Contract release 4.0.0, verification and live repeat research
-status: draft
+status: approved
 branch: null
 base: null
 delivers: [R9, R10]
 design_review: { status: passed, rounds: 2, last: 2026-12-18 }
 impl_review: { status: none, rounds: 0, last: null }
-approved: null
+approved: 2026-12-18
 ---
 
 # Phase 03 · Contract release 4.0.0, verification and live repeat research

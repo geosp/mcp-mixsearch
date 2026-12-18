@@ -1,13 +1,13 @@
 ---
 phase: 2
 title: Extraction integrity and content-type routing
-status: draft
+status: approved
 branch: null
 base: null
 delivers: [R5, R6, R7]
 design_review: { status: passed, rounds: 2, last: 2026-12-18 }
 impl_review: { status: none, rounds: 0, last: null }
-approved: null
+approved: 2026-12-18
 ---
 
 # Phase 02 · Extraction integrity and content-type routing

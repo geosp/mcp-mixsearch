@@ -88,3 +88,6 @@ Revision: `3de830ef7c95e5fde2d2a50eeb38e4d959e48ac1`
 | N-R2-16 | Nit | zoom out | Relative `/l/?uddg=` needs explicit DuckDuckGo origin allowlist or rejection. | fixed in plan.md Terms/D3/Assumptions/notes.md#d3 allowlist `/l/`→`https://duckduckgo.com` |
 | N-R2-17 | Nit | zoom out | Other single-page extraction failures still fall through `tool.py` to `internal_error`. | fixed in plan.md R5/D4/notes.md#d4 map extraction codes to extraction_blocked/fetch_failed/timeout/extraction_failed and docs/tests |
 | N-R2-18 | Nit | zoom out | DNS-rebinding caveat missing from plan security assumptions. | fixed in plan.md Terms/Assumptions/Risks and notes.md#d3 state URLGuard DNS-rebinding limitation |
+
+## 2026-12-18 · approved · plan
+Plan and phases 01–03 approved; every phase design review passed. Decision log unchanged.
