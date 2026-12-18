@@ -22,7 +22,7 @@ recorded outputs below are from the repeat runs on the verified build.
   engine config DDGS `auto` + DuckDuckGo HTML primaries, Brave browser fallback, engine timeout 10 s,
   fallback timeout 30 s, HTTP timeout 15 s.
 - **After (verified source tree):** package `mcp-mixsearch 4.0.0` at commit
-  `397b99184de768150824476fca104cb7992ccd28` (branch `feat/30-search-reliability-integrity`, PR #31;
+  `bf688116cebe00d3b1c07aa5e5caaeb95c944051` (branch `feat/30-search-reliability-integrity`, PR #31;
   later commits are docs/tests only); Service Kit `0.4.1`; FastMCP `4.1.4`; `ddgs 9.16.1`;
   trafilatura `2.3.1`; no Brave API key. Target image tag `v4.0.0` is built by the owner after merge
   (ADR-0002); no local 4.0.0 image digest was built in this sandbox - the before digest remains the
