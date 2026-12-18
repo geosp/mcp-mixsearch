@@ -16,6 +16,7 @@ from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 from mcp_service_kit.utils import inject_docstring, load_instruction
 
+from .extraction import ExtractionError
 from .filters import SearchFilters
 from .models import (
     EXTRACTION_ERROR_MESSAGES,
@@ -350,7 +351,7 @@ async def _call_single_page(
             text=_provider_error_text("url_not_allowed", message, details),
         )
     except Exception as exc:
-        extraction_code = getattr(exc, "error_code", None)
+        extraction_code = exc.error_code if isinstance(exc, ExtractionError) else None
         if isinstance(extraction_code, str) and extraction_code in EXTRACTION_ERROR_MESSAGES:
             provider_code = (
                 "extraction_blocked" if extraction_code == "blocked" else extraction_code

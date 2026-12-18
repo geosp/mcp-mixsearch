@@ -54,7 +54,7 @@ sha/digest if you need to stay on 2.0.0.
    timeouts are `timeout`; 204/empty bodies are `empty`; explicit denials/challenge HTML never trigger
    browser fallback. Browser navigation status is checked too. Single-page `get_single_web_page_content`
    returns provider `extraction_blocked` for blocked pages and `fetch_failed`/`timeout`/
-   `extraction_failed` for extraction failures, with `details.request_id` and optional
+   `extraction_failed` for extraction failures (new provider codes in 4.0.0), with `details.request_id` and optional
    `details.upstream_status`; `url_not_allowed` and `internal_error` keep their existing meanings.
 7. **Migration.** Regenerate client models from the advertised 4.0.0 `outputSchema`; strict
    `additionalProperties: false` 3.0.0 models reject the new required fields. Branch on
@@ -125,9 +125,13 @@ sha/digest if you need to stay on 2.0.0.
 4. **Handle extraction states and single-page provider codes.** Treat `fetch_status="error"` codes
    `url_not_allowed | fetch_failed | timeout | extraction_failed | blocked` with their fixed messages;
    single-page blocked extraction returns `extraction_blocked` (plus `fetch_failed`, `timeout`,
-   `extraction_failed` as before) with `details.request_id` and optional `details.upstream_status`.
+   `extraction_failed`; these provider codes are new in 4.0.0) with `details.request_id` and optional `details.upstream_status`.
    JSON media types return pretty JSON text in `full_content`; raw text/XML stays raw; binary/unknown
    media types fail safely without browser fallback.
+   Browser fallback now runs only when HTTP extraction yields no usable extracted content after
+   stripping scripts/styles/noscript placeholders and consent banners; the previous short-content
+   threshold fallback is gone. Plain `text/*`/XML (including `+xml`) stays raw.
+
 5. **Discard incompatible consumer caches and roll back together.** Invalidate caches keyed to 3.0.0
    schemas/error states; on rollback switch consumers to a 3.0-compatible/tolerant schema before or
    with redeploying the 3.0.0 server, never a strict-4.0 consumer against 3.0.0. No server data or

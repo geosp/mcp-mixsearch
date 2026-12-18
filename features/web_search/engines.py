@@ -190,6 +190,13 @@ class DdgsEngine:
         except DDGSException as exc:
             if str(exc).strip() == "No results found.":
                 return []
+            inner = exc.args[0] if exc.args else None
+            if isinstance(inner, DdgsTimeoutException):
+                raise SearchEngineTimeoutError("ddgs request timed out") from exc
+            if isinstance(inner, RatelimitException):
+                raise SearchEngineRateLimitError("ddgs rate limited") from exc
+            if isinstance(inner, httpx.HTTPStatusError) and inner.response.status_code == 429:
+                raise SearchEngineRateLimitError("ddgs rate limited", upstream_status=429) from exc
             raise SearchEngineExecutionError("ddgs execution failed") from exc
         return [convert_ddgs_result(item, method) for item in raw_results]
 

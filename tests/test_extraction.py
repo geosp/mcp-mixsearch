@@ -13,7 +13,7 @@ from features.web_search.extraction import (
 )
 from features.web_search.url_safety import UnsafeURLError
 
-from .conftest import FakeBrowser, FakePage, mock_client
+from .conftest import FakeBrowser, FakePage, FakeResponse, mock_client
 
 ARTICLE = " ".join(["This is a sentence about the robot uprising in modern fiction."] * 40)
 ARTICLE_HTML = f"""
@@ -393,3 +393,78 @@ async def test_redirect_to_private_does_not_fall_back_to_browser(guard):
                 "https://public.example/"
             )
     assert browser.pages_opened == 0
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        '<div class="g-recaptcha"></div>',
+        '<div id="onetrust-consent-sdk">Accept all cookies</div>',
+        '<div class="cookie-consent-banner">Accept all cookies</div>',
+        '<article class="anomaly-detection-post"></article>',
+    ],
+)
+async def test_long_article_with_normal_widgets_is_not_blocked(guard, extra):
+    body = f"<html><body><article><p>{ARTICLE}</p></article>{extra}</body></html>"
+    browser = FakeBrowser(FakePage(response=FakeResponse(403)))
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=body),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/post"
+        )
+    assert "robot uprising" in content
+    assert browser.pages_opened == 0
+
+
+async def test_short_content_with_consent_banner_is_not_blocked(guard):
+    body = (
+        "<html><body><article><p>Real article content here.</p></article>"
+        '<div class="cookie-consent-banner">Accept all cookies</div></body></html>'
+    )
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=body),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/short"
+        )
+    assert "Real article content" in content
+    assert browser.pages_opened == 0
+
+
+async def test_app_root_with_good_http_content_skips_browser(guard):
+    body = f"<html><body><div id='app'><article><p>{ARTICLE}</p></article></div></body></html>"
+    browser = FakeBrowser(FakePage(response=FakeResponse(403)))
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=body),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/app"
+        )
+    assert "robot uprising" in content
+    assert browser.pages_opened == 0
+
+
+@pytest.mark.parametrize(
+    "shell",
+    [
+        "<html><body><div id='__next'></div><script>boot()</script></body></html>",
+        "<html><body><div id='__nuxt'></div><script>boot()</script></body></html>",
+        "<html><body><app-root></app-root><script>boot()</script></body></html>",
+    ],
+)
+async def test_modern_spa_shells_fall_back_to_browser(guard, shell):
+    browser = FakeBrowser(FakePage(html=ARTICLE_HTML))
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=shell),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/"
+        )
+    assert "robot uprising" in content
+    assert browser.pages_opened == 1

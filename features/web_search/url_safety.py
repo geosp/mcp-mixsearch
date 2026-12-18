@@ -216,6 +216,17 @@ class ProviderURLResolver:
                     return candidate, True, True
         raise UnsafeURLError("result URL is not an allowed absolute http(s) URL")
 
+    def _is_provider_redirect_url(self, url: str) -> bool:
+        parts = urlsplit(url)
+        if parts.scheme.lower() not in ALLOWED_SCHEMES or not parts.hostname:
+            return False
+        host = (parts.hostname or "").lower()
+        for prefix, origin in self.relative_origins.items():
+            origin_host = (urlsplit(origin).hostname or "").lower()
+            if host == origin_host and parts.path.startswith(prefix):
+                return True
+        return False
+
     def needs_network_probe(self, url: object) -> bool:
         try:
             _, needs_probe, _ = self._prepare(url)
@@ -254,12 +265,16 @@ class ProviderURLResolver:
             if 300 <= status < 400:
                 if not location:
                     raise UnsafeURLError("redirect response has no location")
-                if hop >= self.max_hops - 1:
-                    raise UnsafeURLError("provider redirect exceeded hop limit")
-                current = urljoin(current, location)
-                parts = urlsplit(current)
+                next_url = str(urljoin(current, location))
+                parts = urlsplit(next_url)
                 if parts.scheme.lower() not in ALLOWED_SCHEMES or not parts.hostname:
                     raise UnsafeURLError("redirect location is not an absolute http(s) URL")
+                if not self._is_provider_redirect_url(next_url):
+                    await self._guard.check(next_url)
+                    return next_url
+                if hop >= self.max_hops - 1:
+                    raise UnsafeURLError("provider redirect exceeded hop limit")
+                current = next_url
                 continue
             if 200 <= status < 300:
                 if hop == 0 and current == original:

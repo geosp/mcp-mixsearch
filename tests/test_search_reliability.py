@@ -272,7 +272,7 @@ class FakeResolver:
         self.calls = []
 
     def needs_network_probe(self, url: object) -> bool:
-        return False
+        return isinstance(url, str) and url.startswith("/")
 
     async def resolve(self, url: str) -> str:
         self.calls.append(url)
@@ -282,7 +282,7 @@ class FakeResolver:
         if url in self.fail_urls:
             raise UnsafeURLError("rejected")
         if url.startswith("/"):
-            return "https://resolved.example/target"
+            return "https://resolved.example" + url
         return url
 
 
@@ -331,8 +331,19 @@ async def test_resolver_relative_redirect_streamed_and_guarded(guard):
     async with mock_client(handler, guard) as client:
         resolver = ProviderURLResolver(client, guard, max_hops=2)
         assert await resolver.resolve("/go/v1/Ae9") == "https://canonical.example/page"
-        assert requests[0] == ("GET", "https://search.brave.com/go/v1/Ae9")
-        assert requests[1] == ("GET", "https://canonical.example/page")
+        assert requests == [("GET", "https://search.brave.com/go/v1/Ae9")]
+        # A destination that answers 403 is not probed; redirect target is kept.
+        async with mock_client(
+            lambda request: httpx.Response(
+                302, headers={"location": "https://stackoverflow.com/questions/1"}
+            ),
+            guard,
+        ) as client2:
+            resolver2 = ProviderURLResolver(client2, guard, max_hops=2)
+            assert (
+                await resolver2.resolve("/go/v1/stackoverflow")
+                == "https://stackoverflow.com/questions/1"
+            )
 
         requests.clear()
         assert (
@@ -433,10 +444,13 @@ def test_row_validation_rejects_merged_rows_and_accepts_valid_titles():
 async def test_third_party_logs_suppressed_and_redacted(caplog):
     logger = logging.getLogger("ddgs.ddgs")
     primp = logging.getLogger("primp")
+    httpx_logger = logging.getLogger("httpx")
     caplog.set_level(logging.INFO)
     configure_third_party_logging()
     logger.info("https://secret.example/path?token=SECRET-INFO")
     primp.info("https://secret.example/path?token=SECRET-INFO")
+    httpx_logger.info("HTTP Request: GET https://secret.example/path?q=SECRET-HTTPS")
+    httpx_logger.warning("HTTP Request: GET https://secret.example/path?q=SECRET-HTTPS-WARN")
     logger.warning("failed https://secret.example/path?token=SECRET-WARN")
     assert "SECRET-INFO" not in caplog.text
     assert "secret.example/path" not in caplog.text
@@ -610,3 +624,30 @@ async def test_tiny_deadline_skips_retry_and_preserves_rate_limit_diagnostic():
     assert Limited.calls == 1
     assert exc_info.value.outcomes[0].error_code == "rate_limited"
     await service.aclose()
+
+
+async def test_relative_probe_budget_is_per_engine_not_shared():
+    class Rows:
+        supported_sources = frozenset({"web"})
+
+        def __init__(self, name, urls):
+            self.name = name
+            self.urls = urls
+
+        async def search(self, query, filters):
+            return [_result(f"{self.name}-{i}", url) for i, url in enumerate(self.urls)]
+
+    rows_a = [f"/go/v1/a{i}" for i in range(5)]
+    rows_b = [f"/go/v1/b{i}" for i in range(3)]
+    service = _service([Rows("a", rows_a), Rows("b", rows_b)])
+    service.resolver = FakeResolver()
+    try:
+        result = await service.search_summaries("q", SearchFilters(limit=5))
+    finally:
+        await service.aclose()
+    assert result["status"] == "success"
+    outcomes = {o["engine"]: o for o in result["engine_outcomes"]}
+    assert outcomes["a"]["status"] == "success"
+    assert outcomes["a"]["result_count"] == 5
+    assert outcomes["b"]["status"] == "success"
+    assert outcomes["b"]["result_count"] == 3

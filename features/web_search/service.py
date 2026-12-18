@@ -349,7 +349,6 @@ class WebSearchService:
         Returns results, response status, outcomes, and the fallback decision.
         """
         request_id = current_request_id()
-        probe_budget = [filters.limit]
         runs = list(
             await asyncio.gather(
                 *[
@@ -359,7 +358,6 @@ class WebSearchService:
                         query,
                         filters,
                         self.engine_timeout,
-                        probe_budget=probe_budget,
                     )
                     for engine in self.engines
                 ]
@@ -393,7 +391,6 @@ class WebSearchService:
                 query,
                 filters,
                 FALLBACK_TIMEOUT_SECONDS,
-                probe_budget=probe_budget,
             )
             outcomes.append(outcome)
             lists.append((outcome.engine, results))
@@ -499,7 +496,6 @@ class WebSearchService:
         query: str,
         filters: SearchFilters,
         timeout: float,
-        probe_budget: Optional[List[int]] = None,
     ) -> Tuple[EngineOutcome, List[SearchResult]]:
         """Run one engine under retry/deadline/resolution bounds and record its outcome."""
         request_id = current_request_id()
@@ -644,7 +640,7 @@ class WebSearchService:
         valid_rows, rejected_reasons = validate_rows(results)
         resolution_start = time.monotonic()
         accepted, resolution_timeout = await self._resolve_rows(
-            valid_rows, probe_budget=probe_budget
+            valid_rows, probe_budget=[filters.limit]
         )
         resolution_ms = (time.monotonic() - resolution_start) * 1000
         rejected_count = len(rejected_reasons) + (len(valid_rows) - len(accepted))

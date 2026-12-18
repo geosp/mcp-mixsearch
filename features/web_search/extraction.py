@@ -12,7 +12,7 @@ import trafilatura
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from .block_markers import html_looks_blocked, html_looks_like_shell, short_text_looks_blocked
+from .block_markers import clean_html_for_extraction, html_looks_blocked, short_text_looks_blocked
 from .browser import BrowserManager
 from .models import EXTRACTION_ERROR_MESSAGES, ExtractionErrorCode
 from .observability import current_request_id, current_result_index, safe_url_identifier
@@ -84,6 +84,8 @@ def _media_type(response: httpx.Response) -> str:
 
 def _looks_like_html(text: str) -> bool:
     lowered = text.lstrip("\ufeff \t\r\n").lower()
+    if lowered.startswith(("<?xml", "<!--")):
+        return "<html" in lowered or "<!doctype html" in lowered
     return lowered.startswith(
         ("<!doctype", "<html", "<head", "<body", "<article", "<main", "<div", "<p")
     )
@@ -241,8 +243,10 @@ class ContentExtractor:
             )
             return content, False
 
-        if media_type in ("text/plain", "text/markdown", "application/xml", "text/xml") or (
-            media_type.startswith("text/") and media_type != "text/html"
+        if (
+            media_type in ("text/plain", "text/markdown", "application/xml", "text/xml")
+            or media_type.endswith("+xml")
+            or (media_type.startswith("text/") and media_type != "text/html")
         ):
             logger.info(
                 "extraction content-type parse: request_id=%s result_index=%s media_type=%s duration_ms=%.1f",
@@ -266,7 +270,9 @@ class ContentExtractor:
             if html_looks_blocked(html):
                 raise ExtractionError("blocked", upstream_status=status)
             try:
-                content = await asyncio.to_thread(html_to_text, html, str(response.url))
+                content = await asyncio.to_thread(
+                    html_to_text, clean_html_for_extraction(html), str(response.url)
+                )
             except Exception as exc:
                 logger.warning(
                     "extraction content-type parse failed: request_id=%s result_index=%s media_type=text/html code=extraction_failed duration_ms=%.1f",
@@ -282,9 +288,7 @@ class ContentExtractor:
                 safe_url,
                 (time.monotonic() - parse_started) * 1000,
             )
-            if content and short_text_looks_blocked(content):
-                raise ExtractionError("blocked", upstream_status=status)
-            return content, html_looks_like_shell(html)
+            return content, not content.strip()
 
         logger.warning(
             "extraction content-type parse failed: request_id=%s result_index=%s media_type=%s code=extraction_failed duration_ms=%.1f",
@@ -321,7 +325,9 @@ class ContentExtractor:
                 html = await page.content()
                 if html_looks_blocked(html):
                     raise ExtractionError("blocked", upstream_status=status)
-                content = await asyncio.to_thread(html_to_text, html, url)
+                content = await asyncio.to_thread(
+                    html_to_text, clean_html_for_extraction(html), url
+                )
                 if not content:
                     body = await page.evaluate("() => document.body ? document.body.innerText : ''")
                     if isinstance(body, str):
@@ -330,8 +336,6 @@ class ContentExtractor:
                 raise ExtractionError("timeout") from exc
             except PlaywrightError as exc:
                 raise ExtractionError("fetch_failed") from exc
-            if content and short_text_looks_blocked(content):
-                raise ExtractionError("blocked", upstream_status=status)
             logger.info(
                 "extraction browser fetch: request_id=%s result_index=%s url=%s status=%s duration_ms=%.1f",
                 request_id,
