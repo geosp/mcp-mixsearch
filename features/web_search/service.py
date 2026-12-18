@@ -645,12 +645,13 @@ class WebSearchService:
         resolution_ms = (time.monotonic() - resolution_start) * 1000
         rejected_count = len(rejected_reasons) + (len(valid_rows) - len(accepted))
         logger.info(
-            "search engine validation: request_id=%s engine=%s accepted=%d rejected=%d resolution_timeout=%s duration_ms=%.1f",
+            "search engine validation: request_id=%s engine=%s accepted=%d rejected=%d resolution_timeout=%s validation_reasons=%s duration_ms=%.1f",
             request_id,
             engine.name,
             len(accepted),
             rejected_count,
             resolution_timeout,
+            ",".join(sorted(set(rejected_reasons))) or "none",
             resolution_ms,
         )
         if accepted:

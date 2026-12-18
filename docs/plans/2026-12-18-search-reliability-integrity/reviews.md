@@ -157,3 +157,23 @@ Reviewers: contract ✅ · failure ✅ · scope ✅
 Adrs in force reviewed: ADR-0001, ADR-0002, ADR-0003 (superseded), ADR-0004 (superseded).
 Created ADR-0005 `0005-search-reliability-diagnostics-and-url-integrity.md` superseding ADR-0004;
 ADR-0004 edited? No. Decision log updated with the 4.0.0 contract decision.
+
+## 2026-12-18 · impl-review · PR #31 full diff · round 1 · changes-requested
+Diff base: `origin/main` (commit `7c77ccf79fd8b2b466a1f84558e4e0a5577c98f7`)
+Reviewers: full-diff (informal, not gate evidence; run in session, not a fresh subagent) ✅
+Report: [raw/impl-review-pr31-01-full-diff.md](../../reviews/2026-12-18-search-reliability-integrity/raw/impl-review-pr31-01-full-diff.md)
+Checks: `uv sync --locked`, ruff, ruff format, mypy, pytest (391 passed, 2 skipped), `sync_agents.py --check` all pass.
+
+| ID | Severity | Lens | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| PR-1 | Blocker | full-diff | Page-element markers (`[class*='captcha']`, `#onetrust-consent-sdk`, `[class*='cookie-consent']`, `[class*='anomaly']`) apply at any page length, so long legitimate articles with reCAPTCHA forms, OneTrust or cookie banners become `blocked` (R5/D4). | fixed: narrowed challenge selectors, consent elements removed before visible-text checks, cleaned HTML extraction; regression tests in `tests/test_extraction.py` |
+| PR-2 | Major | full-diff | `ProviderURLResolver` follows into the destination site and rejects rows when it answers non-2xx (e.g. Stack Overflow 403), so summaries contact result sites. This likely explains live DDGS `invalid_result` (R3/D3). | fixed: resolver stops at first external `Location` after `URLGuard.check` and sends no destination request; tests assert one request and 403 destination kept |
+| PR-3 | Major | full-diff | Shared `probe_budget = [limit]` across concurrent engines silently skips redirect rows and reports a healthy engine as `error`/`invalid_result`, making the search `partial` (R3/R1). | fixed: probe budget is per engine attempt (`[filters.limit]` in `_run_engine`); regression test with two engines above limit verifies both success |
+| PR-4 | Major | full-diff | A `#root`/`#app` page always re-renders in the browser even after good HTTP extraction; browser failure or empty output discards the HTTP content (R5/R6). | fixed: browser fallback runs only when HTTP extracted content is empty; regression test with `#app` article and 403 browser |
+| PR-5 | Major | full-diff | Browser fallback is limited to `#root`/`#app`/`[data-reactroot]`, so Next/Nuxt/Angular shells now return `empty`; the 3.0.0 fallback for unhelpful content was removed and the migration doc doesn't say so. | fixed: cleaned-HTML empties trigger browser for Next/Nuxt/Angular shells; tests added; compatibility migration documents new fallback scope |
+| PR-6 | Major | full-diff | The `httpx` INFO logger (on by default via the kit's `basicConfig`) logs raw queries and full extraction/probe URLs; only `primp`/`ddgs` are suppressed (R7/D5). | fixed: `httpx`/`httpcore` added to suppression/redaction prefixes; regression test covers INFO suppression and WARNING URL redaction |
+| PR-7 | Major | full-diff | Live repeat covers one query through the direct service; the issue queries (AT-SPI, OSWorld `/go/v1/`, Stack Overflow, GitHub JSON) weren't repeated, and the DDGS all-`invalid_result` outcome is undiagnosed yet recorded as PASS (R10). | fixed: addressed in follow-up review-fix commit (see demo/reviews) |
+| PR-8 | Nit | full-diff | ddgs 9.16.1 never raises `RatelimitException`; DDGS rate limits are `execution_failed` (retryable, null upstream) and retried against the same providers. | fixed: wrapped `DDGSException` argument classification handles RatelimitException/TimeoutException/HTTP 429; generic execution_failed remains conservative |
+| PR-9 | Nit | full-diff | Upstream ddgs issue is only a draft (`notes.md`), yet task 2.3 is ticked and the demo says "linked". | fixed: addressed in follow-up review-fix commit (see demo/reviews) |
+| PR-10 | Nit | full-diff | `compatibility.md` says single-page `fetch_failed`/`timeout`/`extraction_failed` work "as before"; they are new in 4.0.0. | fixed: compatibility wording corrected |
+| PR-11 | Nit | full-diff | `+xml` media types fail; `_looks_like_html` misses `<?xml`/comment prefixes; single-page empty body returns success with `""`; `tool.py` duck-types `error_code`; body read before media-type check. | fixed: `+xml` raw routing, XML/comment HTML sniff, `isinstance(ExtractionError)` mapping; empty single-page content and pre-existing body-read-order accepted/documented |
