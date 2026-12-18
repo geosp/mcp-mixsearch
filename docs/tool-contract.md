@@ -481,8 +481,11 @@ surface as protocol errors rather than tool results.
 
 Provider error content, structured errors and per-result extraction errors omit raw exception text,
 tracebacks, upstream bodies and secrets; extraction failures use the stable `error_code` plus
-sanitized message above. Provider diagnostic logs record tool/engine name, code and exception class
-names only.
+sanitized message above. Provider-owned logs record `request_id`, per-stage `duration_ms`, safe
+tool/engine/role/status/error codes, accepted/rejected counts, extraction `result_index` and safe
+scheme+host URL identifiers; raw queries, URL paths/query/fragment/userinfo, exception text and
+secrets are never logged, and third-party `primp`/`ddgs`/`httpx`/`httpcore` URL logs and tracebacks
+are suppressed or URL-redacted.
 
 `search_failed` example:
 

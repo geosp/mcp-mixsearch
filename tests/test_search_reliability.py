@@ -831,7 +831,10 @@ async def test_third_party_exception_tracebacks_are_redacted(caplog):
     proto_secrets = (
         "//user:pass@secret.example/private?token=SECRET-PROTO-USERINFO "
         "//10.0.0.5/private?token=SECRET-PROTO-IP "
-        "//localhost/private?token=SECRET-PROTO-LOCAL"
+        "//localhost/private?token=SECRET-PROTO-LOCAL "
+        "//intranet/private?token=SECRET-PROTO-INTRANET "
+        "//[::ffff:192.168.0.1]/private?token=SECRET-PROTO-MAPPED "
+        "//[fe80::1%25eth0]/private?token=SECRET-PROTO-ZONE"
     )
     try:
         raise RuntimeError(f"request failed for {secret_url} {proto_secrets}")
@@ -1014,3 +1017,52 @@ async def test_tool_failure_logs_include_request_id_and_duration(caplog):
         r"MCP tool 'get_single_web_page_content' failed: code=url_not_allowed request_id=[0-9a-f]+ duration_ms=[0-9.]+",
         caplog.text,
     )
+
+
+async def test_resolver_probe_timeout_is_resolution_timeout(guard):
+    from features.web_search.url_safety import URLResolutionTimeout
+
+    def handler(request):
+        raise httpx.ReadTimeout("slow provider", request=request)
+
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=2)
+        with pytest.raises(URLResolutionTimeout):
+            await resolver.resolve("/go/v1/timeout")
+
+
+async def test_resolver_rejects_non_allowlisted_provider_scheme_or_port(guard):
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        raise AssertionError("non-allowlisted provider origin must not be probed")
+
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=2)
+        for bad in (
+            "http://search.brave.com/go/v1/x",
+            "https://search.brave.com:8443/go/v1/x",
+            "http://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa",
+            "https://duckduckgo.com:8443/l/?uddg=https%3A%2F%2Fexample.com%2Fa",
+        ):
+            assert resolver.needs_network_probe(bad) is False
+            with pytest.raises(UnsafeURLError):
+                await resolver.resolve(bad)
+    assert calls == []
+
+
+async def test_resolver_rejects_non_allowlisted_provider_location_without_following(guard):
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        if request.url.host == "search.brave.com":
+            return httpx.Response(302, headers={"location": "http://search.brave.com/go/v1/next"})
+        raise AssertionError("unexpected follow-up request")
+
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=2)
+        with pytest.raises(UnsafeURLError):
+            await resolver.resolve("/go/v1/start")
+    assert len(calls) == 1

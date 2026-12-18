@@ -424,3 +424,15 @@ The 4.0.0 contract is unchanged. Service Kit remains 0.4.1. Remaining documented
 - Browser context/manager `PlaywrightError` maps to `fetch_failed`; Brave API malformed JSON/shape
   and DDGS non-dict rows raise non-retryable `SearchEngineUnexpectedResponseError`; docs/examples
   updated for single-page error codes and proxy/url/routing wording; demo limitation wording fixed.
+
+## Final4 hardening addendum
+
+- Resolver probes catch `httpx.TimeoutException` as `URLResolutionTimeout` and transport/HTTP/URL
+  failures as `UnsafeURLError`; provider allowlist now enforces scheme and effective port against
+  configured origins, rejects provider-looking URLs on non-allowlisted origins/schemes/ports, and does
+  not follow a Location that points at a non-allowlisted provider wrapper.
+- Third-party protocol-relative redaction covers userinfo, IPv4, bracketed IPv6 (including mapped
+  IPv4 and zone IDs), `localhost`, single-label hosts and ports case-insensitively.
+- Brave API field types and DDGS result field types are validated as non-retryable
+  `SearchEngineUnexpectedResponseError`; contract/compatibility docs describe provider log fields
+  accurately.

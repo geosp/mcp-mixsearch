@@ -145,6 +145,14 @@ class BraveApiEngine:
             raise SearchEngineUnexpectedResponseError(
                 "brave api returned malformed items", upstream_status=response.status_code
             )
+        for item in raw_items:
+            for key in ("title", "url", "description", "age"):
+                value = item.get(key)
+                if value is not None and not isinstance(value, str):
+                    raise SearchEngineUnexpectedResponseError(
+                        "brave api result field has an invalid type",
+                        upstream_status=response.status_code,
+                    )
         items = raw_items
         return [
             SearchResult(
@@ -159,7 +167,17 @@ class BraveApiEngine:
 
 
 def convert_ddgs_result(item: Dict[str, Any], method: str) -> SearchResult:
-    """Convert a ddgs result dict to a SearchResult; the fields differ per method"""
+    """Convert a ddgs result dict to a SearchResult; the fields differ per method."""
+    field_map = {
+        "news": ("title", "url", "body", "date"),
+        "images": ("title", "url", "source", "image"),
+        "videos": ("title", "content", "description", "published"),
+    }
+    expected = field_map.get(method, ("title", "href", "body"))
+    for key in expected:
+        value = item.get(key)
+        if value is not None and not isinstance(value, str):
+            raise SearchEngineUnexpectedResponseError("ddgs result field has an invalid type")
     title = item.get("title", "")
     if method == "news":
         return SearchResult(

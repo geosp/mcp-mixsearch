@@ -92,7 +92,7 @@ sha/digest if you need to stay on 2.0.0.
    with details; unexpected service/formatting/model-building errors map to `internal_error` with the
    fixed safe message `Tool '<name>' failed with an internal error` (no raw exception text,
    traceback or secrets); disallowed single-page URLs map to `url_not_allowed` with the URL guard's
-   safe domain reason. Provider logs record tool/engine name, code and exception class names only.
+   safe domain reason. Provider-owned logs record `request_id`, per-stage `duration_ms`, safe codes/counts/result indexes and safe scheme+host URL identifiers; raw queries/URL secrets/exception text are never logged.
    Unrecognized, malformed or anti-bot scraping-engine pages are engine errors (never legitimate
    `empty` results). No tool output or provider log exposes raw exception text.
 

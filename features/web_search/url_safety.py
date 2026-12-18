@@ -210,12 +210,46 @@ class ProviderURLResolver:
         _validate_host_value(host)
         return parts
 
+    def _provider_origin_match(self, url: str) -> Optional["tuple[SplitResult, SplitResult]"]:
+        try:
+            parts = self._validated_parts(url)
+        except UnsafeURLError:
+            raise
+        host = (parts.hostname or "").lower()
+        for prefix, origin in self.relative_origins.items():
+            origin_parts = self._validated_parts(origin)
+            if host == (origin_parts.hostname or "").lower() and parts.path.startswith(prefix):
+                return parts, origin_parts
+        return None
+
+    def _looks_like_provider_redirect_url(self, url: str) -> bool:
+        try:
+            return self._provider_origin_match(url) is not None
+        except UnsafeURLError:
+            return False
+
+    def _is_provider_redirect_url(self, url: str) -> bool:
+        try:
+            match = self._provider_origin_match(url)
+        except UnsafeURLError:
+            return False
+        if match is None:
+            return False
+        parts, origin_parts = match
+        if parts.scheme.lower() != origin_parts.scheme.lower():
+            return False
+        origin_port = origin_parts.port or (443 if origin_parts.scheme.lower() == "https" else 80)
+        parts_port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+        return parts_port == origin_port
+
     def _unwrap_uddg(self, url: str) -> Optional[str]:
         parts = self._validated_parts(url)
         if not parts.path.startswith("/l/"):
             return None
         if (parts.hostname or "").lower() != "duckduckgo.com":
             return None
+        if not self._is_provider_redirect_url(url):
+            raise UnsafeURLError("unsupported provider redirect origin")
         target = parse_qs(parts.query).get("uddg")
         if not target or not target[0].strip():
             raise UnsafeURLError("redirect wrapper has no target")
@@ -242,30 +276,15 @@ class ProviderURLResolver:
                     return candidate, True, True
             raise UnsafeURLError("result URL is not an allowed absolute http(s) URL")
 
-        parts = self._validated_parts(raw)
+        self._validated_parts(raw)
+        if self._looks_like_provider_redirect_url(raw) and not self._is_provider_redirect_url(raw):
+            raise UnsafeURLError("unsupported provider redirect origin")
         unwrapped = self._unwrap_uddg(raw)
         if unwrapped is not None:
             return unwrapped, False, True
-        if (parts.hostname or "").lower() == "duckduckgo.com" and parts.path.startswith("/l/"):
-            raise UnsafeURLError("redirect wrapper has no target")
-        if (
-            parts.path.startswith("/go/v1/")
-            and (parts.hostname or "").lower() == "search.brave.com"
-        ):
+        if self._is_provider_redirect_url(raw):
             return raw, True, True
         return raw, False, False
-
-    def _is_provider_redirect_url(self, url: str) -> bool:
-        try:
-            parts = self._validated_parts(url)
-        except UnsafeURLError:
-            return False
-        host = (parts.hostname or "").lower()
-        for prefix, origin in self.relative_origins.items():
-            origin_host = (self._validated_parts(origin).hostname or "").lower()
-            if host == origin_host and parts.path.startswith(prefix):
-                return True
-        return False
 
     def needs_network_probe(self, url: object) -> bool:
         try:
@@ -308,8 +327,10 @@ class ProviderURLResolver:
                         ) as response:
                             status = response.status_code
                             location = response.headers.get("location")
-            except TimeoutError as exc:
+            except (TimeoutError, httpx.TimeoutException) as exc:
                 raise URLResolutionTimeout("provider redirect timed out") from exc
+            except (httpx.HTTPError, OSError, ValueError, UnicodeError) as exc:
+                raise UnsafeURLError("provider redirect request failed") from exc
 
             if 300 <= status < 400:
                 if not location:
@@ -320,6 +341,8 @@ class ProviderURLResolver:
                     raise UnsafeURLError("redirect target is malformed") from exc
                 self._validated_parts(next_url)
                 if not self._is_provider_redirect_url(next_url):
+                    if self._looks_like_provider_redirect_url(next_url):
+                        raise UnsafeURLError("unsupported provider redirect origin")
                     await self._guard.check(next_url)
                     return next_url
                 current_input = next_url

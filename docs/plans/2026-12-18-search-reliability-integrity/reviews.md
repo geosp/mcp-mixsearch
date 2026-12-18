@@ -232,3 +232,15 @@ Report: [raw/impl-review-pr31-04-final3-full-diff.md](../../reviews/2026-12-18-s
 | N3 | Nit | Brave API malformed JSON/shape and DDGS non-dict rows became retryable execution_failed. | fixed: engines raise SearchEngineUnexpectedResponseError (non-retryable) with tests |
 | N4 | Nit | Demo limitation contradicted recorded Who-T eager partial result. | fixed: demo limitations now match recorded observations |
 | N5 | Nit | Docs/examples stale proxy wording, single-page error code table coverage and result url wording. | fixed: tool-contract url/proxy/error rows, examples JSON single-page error examples, compatibility routing wording updated |
+
+## 2026-12-18 · impl-review · PR #31 full diff · round 6 · passed
+Fresh full-diff reviewer (HEAD `bb70fba`) ✅
+Report: [raw/impl-review-pr31-05-final4-full-diff.md](../../reviews/2026-12-18-search-reliability-integrity/raw/impl-review-pr31-05-final4-full-diff.md)
+
+| ID | Severity | Finding | Resolution |
+| --- | --- | --- | --- |
+| M1 | Major | Probe `httpx.TimeoutException` escaped resolver and became `invalid_result` instead of timeout. | fixed: resolver catches httpx timeout as `URLResolutionTimeout` and other transport errors as `UnsafeURLError`; regression test added |
+| M2 | Major | Provider allowlist ignored scheme/effective port (`http://`/`:8443` probed). | fixed: origin match requires scheme/host/effective port; non-allowlisted provider-looking URLs and Location targets rejected without probing; tests added |
+| M3 | Major | Protocol-relative redaction missed single-label, mapped IPv6 and zone-ID hosts. | fixed: broadened regex includes userinfo, IPv4, bracketed IPv6/zone IDs, localhost, single-label hosts and ports; secret tests added |
+| N1 | Nit | Brave/DDGS malformed field types could become retryable execution_failed/internal_error. | fixed: field-type validation raises non-retryable `SearchEngineUnexpectedResponseError`; tests added |
+| N2 | Nit | Docs described logs as names/codes/classes only, omitting request IDs/durations/counts/safe identifiers. | fixed: tool-contract/compatibility log documentation updated |

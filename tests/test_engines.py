@@ -473,3 +473,27 @@ async def test_ddgs_non_dict_rows_are_unexpected_response():
     engine = DdgsEngine(ddgs_factory=lambda: BadDDGS())
     with pytest.raises(SearchEngineUnexpectedResponseError):
         await engine.search("q", SearchFilters())
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        httpx.Response(
+            200, json={"web": {"results": [{"title": 123, "url": "https://e.example"}]}}
+        ),
+        httpx.Response(200, json={"web": {"results": [{"title": "T", "url": 123}]}}),
+    ],
+)
+async def test_brave_api_invalid_field_types_are_unexpected_response(guard, payload):
+    from features.web_search.engines import BraveApiEngine
+
+    async with mock_client(lambda request: payload, guard) as client:
+        with pytest.raises(SearchEngineUnexpectedResponseError):
+            await BraveApiEngine("key", client).search("q", SearchFilters())
+
+
+def test_ddgs_invalid_field_types_are_unexpected_response():
+    with pytest.raises(SearchEngineUnexpectedResponseError):
+        convert_ddgs_result({"title": 123, "href": "https://e.example"}, "text")
+    with pytest.raises(SearchEngineUnexpectedResponseError):
+        convert_ddgs_result({"title": "T", "href": "https://e.example", "body": 123}, "text")

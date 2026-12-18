@@ -13,7 +13,11 @@ _request_id: ContextVar[Optional[str]] = ContextVar("request_id", default=None)
 _result_index: ContextVar[Optional[int]] = ContextVar("result_index", default=None)
 
 _URL_RE = re.compile(
-    r"https?://[^\s'\"<>]+|//(?:[^\s'\"<>/@]+@)?(?:\[[0-9a-fA-F:]+\]|\d{1,3}(?:\.\d{1,3}){3}|localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[^\s'\"<>]*)",
+    r"https?://\S+"
+    r"|//(?:[^\s'\"<>/@]+@)?"
+    r"(?:\[[0-9a-zA-Z:.%_-]+\]|\d{1,3}(?:\.\d{1,3}){3}"
+    r"|localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+|[a-z0-9-]+(?=[:/?#]))"
+    r"(?::\d+)?[^\s'\"<>]*",
     re.IGNORECASE,
 )
 
