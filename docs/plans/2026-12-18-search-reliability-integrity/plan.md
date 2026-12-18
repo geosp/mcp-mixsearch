@@ -270,8 +270,8 @@ Deliver on `feat/30-search-reliability-integrity` in three reviewed phases with 
 
 - [Issue #30](https://github.com/geosp/mcp-mixsearch/issues/30) — reported reliability, integrity, extraction and observability findings.
 - [Notes](notes.md) — evidence, root-cause map and detailed mechanics.
-- [ADR-0004](../adrs/0004-structured-search-failure-and-extraction-errors.md) — current 3.0.0 failure/extraction contract, superseded by ADR-0005 at close.
-- [Tool contract](../tool-contract.md) and [compatibility](../compatibility.md) — 3.0.0 baseline to update for 4.0.0.
+- [ADR-0004](../../adrs/0004-structured-search-failure-and-extraction-errors.md) — current 3.0.0 failure/extraction contract, superseded by ADR-0005 at close.
+- [Tool contract](../../tool-contract.md) and [compatibility](../../compatibility.md) — 3.0.0 baseline to update for 4.0.0.
 - Previous plan `2026-12-17-structured-search-failure-semantics` — added structured terms/outcomes/states; this plan extends it.
 - Upstream `ddgs` parser issue — sanitized fixture and draft issue body recorded in notes.md#d3; owner to file upstream (not yet filed).
 
