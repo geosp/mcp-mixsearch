@@ -363,7 +363,11 @@ async def test_search_and_extract_marks_blocked_urls_as_errors(guard):
         ],
     )
     service = make_service(
-        guard, [engine], handler=lambda request: httpx.Response(200, text=article)
+        guard,
+        [engine],
+        handler=lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text=article
+        ),
     )
 
     response = await service.search_and_extract("python", SearchFilters())
@@ -399,7 +403,9 @@ async def test_empty_extraction_is_reported_as_empty(guard):
     service = make_service(
         guard,
         [engine],
-        handler=lambda request: httpx.Response(200, text="<html><body></body></html>"),
+        handler=lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text="<html><body></body></html>"
+        ),
         browser=FakeBrowser(FakePage(evaluate_result="")),
     )
     response = await service.search_and_extract("python", SearchFilters())
@@ -426,7 +432,13 @@ async def test_extract_single_page_applies_configured_max_length(guard):
         + "Readable content here. " * 100
         + "</p></article></body></html>"
     )
-    service = make_service(guard, [], handler=lambda request: httpx.Response(200, text=article))
+    service = make_service(
+        guard,
+        [],
+        handler=lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text=article
+        ),
+    )
     service.max_content_length = 100
 
     content = await service.extract_single_page("https://example.com/")
@@ -616,7 +628,9 @@ async def test_info_logs_do_not_include_raw_query_or_url(guard, caplog):
     service = make_service(
         guard,
         [engine],
-        handler=lambda request: httpx.Response(200, text=article),
+        handler=lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text=article
+        ),
     )
     await service.search_and_extract("SECRET-QUERY-VALUE", SearchFilters(), include_content=False)
     await service.extract_single_page("https://example.com/path?token=SECRET-URL-VALUE")
@@ -757,7 +771,11 @@ async def test_broken_extraction_exception_str_still_keeps_search_successful(gua
     article = "<html><body><article><p>" + "extracted words " * 30 + "</p></article></body></html>"
     engine = FakeEngine("engine", [result("python")])
     service = make_service(
-        guard, [engine], handler=lambda request: httpx.Response(200, text=article)
+        guard,
+        [engine],
+        handler=lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text=article
+        ),
     )
     service.extractor = BrokenExtractor()
     response = await service.search_and_extract("python", SearchFilters())

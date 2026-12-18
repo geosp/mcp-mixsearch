@@ -8,7 +8,7 @@ release pairs with this provider release and what a programmatic client must cha
 
 | Provider (`mcp-mixsearch`) | Service Kit (`mcp-service-kit`) | FastMCP | Tool output |
 | --- | --- | --- | --- |
-| 4.0.0 | `v0.4.1` | `>=4.1.3,<4.3` | typed output with engine diagnostics, fallback decision, request_id, diagnostics footer; blocking extraction blocked code (see 4.0.0 section) |
+| 4.0.0 | `v0.4.1` | `>=4.1.3,<4.3` | typed output with engine diagnostics, fallback decision, request_id, diagnostics footer and blocked/content-type extraction routing |
 | 3.0.0 | `v0.4.1` | `>=4.1.3,<4.3` | typed `outputSchema` + `structuredContent`; explicit search/extraction states; structured framework errors |
 | 2.0.0 (untagged `main` baseline) | `v0.4.0` | `>=4.1.3,<4.3` | typed output; dynamic discovery default |
 | 1.1.0 (latest published tag) | earlier kit | — | Markdown/text only, no typed output contract |
@@ -45,8 +45,17 @@ sha/digest if you need to stay on 2.0.0.
    DDGS rows are rejected. Unsupported/unresolvable rows are never advertised.
 5. **Dates remain engine-sourced:** `published_date` is null unless an engine supplied an explicit date
    (including DDGS video `published`); snippet dates are never guessed.
-6. **Extraction contract changes:** see the final 4.0.0 section for `blocked`, single-page provider
-   codes and content-type routing added by this plan.
+6. **Extraction contract changes.** Extraction `error_code` adds `blocked` (bot wall/challenge/consent or
+   explicit 401/403/429 denial) with fixed message `"Page is blocked or requires verification"`.
+   Extraction routes by HTTP status/media type: JSON (`application/json`, `*+json`) is pretty-printed
+   JSON text in `full_content`; `text/plain`/`text/markdown`/other non-HTML `text/*` and XML return
+   raw decoded text (no JSON sniffing, no marker scanning); HTML uses trafilatura; binary/unknown
+   media types and malformed JSON are `extraction_failed`; 202 and other non-2xx are `fetch_failed`;
+   timeouts are `timeout`; 204/empty bodies are `empty`; explicit denials/challenge HTML never trigger
+   browser fallback. Browser navigation status is checked too. Single-page `get_single_web_page_content`
+   returns provider `extraction_blocked` for blocked pages and `fetch_failed`/`timeout`/
+   `extraction_failed` for extraction failures, with `details.request_id` and optional
+   `details.upstream_status`; `url_not_allowed` and `internal_error` keep their existing meanings.
 7. **Migration.** Regenerate client models from the advertised 4.0.0 `outputSchema`; strict
    `additionalProperties: false` 3.0.0 models reject the new required fields. Branch on
    `error_code`/`retryable`/`fallback`/`request_id` as documented in `tool-contract.md`. Version is
@@ -98,6 +107,32 @@ sha/digest if you need to stay on 2.0.0.
    successful Markdown text in `content[0].text`, RRF ranking/fusion, engine/fallback provenance,
    `published_date` semantics, URL safety policy and result streaming over stdio/Streamable HTTP.
 
+## Consumer migration (3.0.0 → 4.0.0)
+
+1. **Pin provider and kit together.** A 4.0.0 provider requires the 4.0.0 contract; keep the recorded
+   3.0.0 image digest (notes.md section d8) until the consumer is ready. Deploy the 4.0.0 server
+   first, or with a dual-shape/tolerant schema; do not point a strict-4.0.0 consumer at a 3.0.0
+   server.
+2. **Regenerate models from the advertised `outputSchema`.** Strict `additionalProperties: false`
+   models built for 3.0.0 reject the new required `fallback`, `request_id`, `engine_outcomes`
+   fields (`error_code`, `retryable`, `upstream_status`) and extraction `blocked` enum.
+3. **Read safe diagnostics.** Branch on `engine_outcomes[].error_code`/`retryable`/
+   `upstream_status` and the always-present `fallback` decision; use `details.fallback` and
+   `details.request_id` on `search_failed`, and `request_id` on `PageContent`/provider errors.
+   Search Markdown now appends a diagnostics footer (`Status`, `Engine outcomes`, `Fallback`,
+   `Request ID`) while per-result lines stay unchanged; provider error text includes the error code,
+   safe message, request ID and search-failure diagnostics.
+4. **Handle extraction states and single-page provider codes.** Treat `fetch_status="error"` codes
+   `url_not_allowed | fetch_failed | timeout | extraction_failed | blocked` with their fixed messages;
+   single-page blocked extraction returns `extraction_blocked` (plus `fetch_failed`, `timeout`,
+   `extraction_failed` as before) with `details.request_id` and optional `details.upstream_status`.
+   JSON media types return pretty JSON text in `full_content`; raw text/XML stays raw; binary/unknown
+   media types fail safely without browser fallback.
+5. **Discard incompatible consumer caches and roll back together.** Invalidate caches keyed to 3.0.0
+   schemas/error states; on rollback switch consumers to a 3.0-compatible/tolerant schema before or
+   with redeploying the 3.0.0 server, never a strict-4.0 consumer against 3.0.0. No server data or
+   persistent cache migration exists.
+
 ## Consumer migration (2.0.0 → 3.0.0)
 
 1. **Pin the 3.0.0 provider and kit together.** A 3.0.0 provider requires a 3.0.0-aware client; do
@@ -145,6 +180,10 @@ do not pin the untagged 2.0.0 baseline or rely on 2.0.0 framework errors lacking
 | `search_failed` | Provider | No applicable search engine succeeded (`details.reason`, `details.engine_outcomes`) |
 | `internal_error` | Provider / kit | Provider: unexpected service/formatting/model failure with fixed safe message. Kit: normalized framework internal error (message defined by kit v0.4.1) |
 | `url_not_allowed` | Provider | Single-page URL rejected by the safety URL guard; safe domain reason |
+| `extraction_blocked` | Provider | Single-page page blocked/challenge/consent (fixed message; `details.request_id`, optional `details.upstream_status`) |
+| `fetch_failed` | Provider | Single-page extraction HTTP/network failure (fixed message; `details.request_id`) |
+| `timeout` | Provider | Single-page extraction timeout (fixed message; `details.request_id`) |
+| `extraction_failed` | Provider | Single-page extraction parse/content failure (fixed message; `details.request_id`) |
 | `invalid_arguments` | Service Kit | Missing/invalid tool arguments (`details.tool`, `details.errors`) |
 | `unknown_tool` | Service Kit | Unknown tool name (direct or through `call_tool`) |
 | `tool_error` | Service Kit | Tool raised a framework `ToolError` |
@@ -152,5 +191,5 @@ do not pin the untagged 2.0.0 baseline or rely on 2.0.0 framework errors lacking
 | `output_validation_failed` | Service Kit | Output failed the advertised `outputSchema` (`details.structured_content`) |
 
 Per-result extraction uses its own stable codes (`url_not_allowed`, `fetch_failed`, `timeout`,
-`extraction_failed`) in `results[].error_code` with fixed sanitized `results[].error` messages, separate
-from the tool-level `error.code` envelope above.
+`extraction_failed`, `blocked`) in `results[].error_code` with fixed sanitized `results[].error`
+messages, separate from the tool-level `error.code` envelope above.

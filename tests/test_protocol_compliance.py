@@ -307,6 +307,49 @@ async def test_extraction_states_over_wire(transport: str):
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])
+async def test_extraction_blocked_json_and_single_page_codes_over_wire(transport: str):
+    async with _clients(transport) as client:
+        for server_mode in ("eager", "dynamic"):
+            async with client(server_mode) as c:
+                schema = await _advertised_schema(c, "full_web_search")
+                blocked = await _invoke(
+                    c,
+                    "full_web_search",
+                    {"query": "extract_blocked", "limit": 1, "include_content": True},
+                )
+                assert not blocked.is_error
+                jsonschema.validate(blocked.structured_content, schema)
+                item = blocked.structured_content["results"][0]
+                assert item["title"] == "MCP"
+                assert item["fetch_status"] == "error"
+                assert item["error_code"] == "blocked"
+                assert item["error"] == "Page is blocked or requires verification"
+                assert "Could not extract" not in item["error"]
+
+                extracted = await _invoke(
+                    c,
+                    "full_web_search",
+                    {"query": "extract_json", "limit": 1, "include_content": True},
+                )
+                assert not extracted.is_error
+                jsonschema.validate(extracted.structured_content, schema)
+                assert extracted.structured_content["results"][0]["fetch_status"] == "success"
+                assert '"name": "mcp"' in extracted.structured_content["results"][0]["full_content"]
+
+                single = await _invoke(
+                    c,
+                    "get_single_web_page_content",
+                    {"url": "https://challenge.example/page"},
+                )
+                assert single.is_error
+                error = single.structured_content["error"]
+                assert error["code"] == "extraction_blocked"
+                assert error["message"] == "Page is blocked or requires verification"
+                assert "request_id" in error["details"]
+                assert "Error code: extraction_blocked" in single.content[0].text
+
+
+@pytest.mark.parametrize("transport", ["stdio", "http"])
 async def test_search_failures_are_search_failed(transport: str):
     async with _clients(transport) as client:
         for server_mode in ("eager", "dynamic"):

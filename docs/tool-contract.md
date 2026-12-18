@@ -115,7 +115,7 @@ Top-level fields above, plus result items:
 | `content_preview` | string \| null | Short preview (`null` unless `fetch_status="success"`) |
 | `word_count` | integer | Whitespace-token count of the extracted text (`0` unless success) |
 | `fetch_status` | `"not_requested" \| "success" \| "empty" \| "error"` | Extraction state for this result |
-| `error_code` | `"url_not_allowed" \| "fetch_failed" \| "timeout" \| "extraction_failed"` \| null | Stable extraction error code when `fetch_status="error"`, else null |
+| `error_code` | `"url_not_allowed" \| "fetch_failed" \| "timeout" \| "extraction_failed" \| "blocked"` \| null | Stable extraction error code when `fetch_status="error"`, else null |
 | `error` | string \| null | Sanitized client-facing message for `error_code` when `fetch_status="error"`, else null |
 
 Extraction states (the advertised JSON Schema enforces the enum and requires the field; boundary
@@ -126,7 +126,7 @@ validation enforces the matching field combination before the response is return
 | `not_requested` | `include_content=False` | both null | 0 | null | null |
 | `success` | extraction returned usable text | both non-null, non-empty | > 0 | null | null |
 | `empty` | extraction completed with no usable text | both null | 0 | null | null |
-| `error` | extraction raised | both null | 0 | one of the four stable codes | fixed sanitized message for the code |
+| `error` | extraction raised | both null | 0 | one of the five stable codes | fixed sanitized message for the code |
 
 Search Markdown keeps per-result lines unchanged and appends a diagnostics footer after the results:
 `Status: ...`, `Engine outcomes:` lines with status/code/upstream/retryable, `Fallback: ...` and
@@ -134,8 +134,28 @@ Search Markdown keeps per-result lines unchanged and appends a diagnostics foote
 `search_failed` the reason, outcomes and fallback. A result whose extraction failed still appears and
 the search call remains a success (partial extraction failure is not a tool failure). `error_code` and `error` are a fixed pair:
 `url_not_allowed` -> `"URL is not allowed by the safety policy"`, `fetch_failed` -> `"Could not fetch
-page content"`, `timeout` -> `"Content extraction timed out"`, and `extraction_failed` -> `"Could not
-extract page content"`. Raw exception messages, tracebacks, upstream bodies and secrets are never
+page content"`, `timeout` -> `"Content extraction timed out"`, `extraction_failed` -> `"Could not
+extract page content"`, and `blocked` -> `"Page is blocked or requires verification"`.
+
+Content-type routing (HTTP status/media type, validated before parsing; binary/unknown never text):
+
+| Response | Representation | Outcome / browser |
+| --- | --- | --- |
+| 204, 200 empty body | none | `fetch_status="empty"`, no browser |
+| `application/json`, `*+json` | pretty-printed JSON text in `full_content` | success; malformed JSON -> `extraction_failed`; no trafilatura/browser |
+| `text/plain`, `text/markdown`, other non-HTML `text/*`, `application/xml`, `text/xml` | decoded raw text (no JSON sniffing, no marker scan) | success/empty |
+| `text/html`, `application/xhtml+xml` | trafilatura markdown | challenge/consent markers -> `blocked`; empty JS shell may try browser; empty -> `empty` |
+| missing/unparseable `Content-Type` | HTML extraction only if HTML-like markup, else `extraction_failed` | no browser for non-HTML |
+| binary/unknown (`application/pdf`, `application/octet-stream`, `image/*`, ...) | none | `extraction_failed`; no browser |
+| HTTP 401/403/429 or challenge/consent HTML | none | `blocked`; no browser fallback |
+| HTTP 202 or other non-2xx | none | `fetch_failed` (202 also `fetch_failed`); no browser fallback |
+| timeout | none | `timeout` |
+
+Single-page `get_single_web_page_content` maps extraction failures to provider error codes:
+`blocked` -> `extraction_blocked` (fixed message above), `fetch_failed`, `timeout` and
+`extraction_failed` keep their code names; `details.request_id` is always present and
+`details.upstream_status` is included when an upstream HTTP status was observed. URL guard rejections
+stay `url_not_allowed`; unexpected errors stay `internal_error`. Raw exception messages, tracebacks, upstream bodies and secrets are never
 exposed in provider output or logs; server-side diagnostics retain only the error code and exception
 class chain.
 

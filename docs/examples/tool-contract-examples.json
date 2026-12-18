@@ -485,6 +485,16 @@
           "request_id": "req-example"
         }
       }
+    },
+    "extraction_blocked": {
+      "error": {
+        "code": "extraction_blocked",
+        "message": "Page is blocked or requires verification",
+        "details": {
+          "request_id": "req-example",
+          "upstream_status": 403
+        }
+      }
     }
   }
 }

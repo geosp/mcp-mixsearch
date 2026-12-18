@@ -7,6 +7,8 @@ that changes behavior, configuration or tool output.
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-18
+
 ### Added
 
 - Per-engine diagnostics (`error_code`, `retryable`, `upstream_status`) and a required explicit
@@ -21,6 +23,11 @@ that changes behavior, configuration or tool output.
   structural merged-row rejection and canonical duplicate fusion preserving engine provenance. (#30)
 - DDGS video `published` mapped to `published_date`; explicit engine dates ordered by rank/engine
   order. (#30)
+
+- Extraction `error_code` adds `blocked` for challenge/consent/denial pages; content-type routing
+  pretty-prints JSON, returns raw text/XML, rejects binary/malformed content, skips browser fallback
+  after explicit denials, checks browser navigation status and maps single-page extraction failures to
+  `extraction_blocked`/`fetch_failed`/`timeout`/`extraction_failed`. (#30)
 
 ### Changed
 

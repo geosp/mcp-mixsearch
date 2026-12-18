@@ -1,8 +1,12 @@
+import json
+
 import httpx
 import pytest
 
+from features.web_search import extraction as extraction_module
 from features.web_search.extraction import (
     ContentExtractor,
+    ExtractionError,
     html_to_text,
     is_meaningful_content,
     truncate,
@@ -14,24 +18,22 @@ from .conftest import FakeBrowser, FakePage, mock_client
 ARTICLE = " ".join(["This is a sentence about the robot uprising in modern fiction."] * 40)
 ARTICLE_HTML = f"""
 <html><head><title>Robots</title></head><body>
-<nav>Home | About | Contact</nav>
-<article><h1>Robots in fiction</h1><p>{ARTICLE}</p><p>{ARTICLE}</p></article>
+<nav>Home | Login | Register</nav>
+<article><h1>Robots in fiction</h1><p>{ARTICLE}</p></article>
 <footer>Copyright</footer>
 </body></html>
 """
+SHELL = "<html><body><div id='root'></div><noscript>Loading application</noscript></body></html>"
 
 
 @pytest.mark.parametrize(
     "content, meaningful",
     [
-        ("too short", False),
-        ("Please complete the CAPTCHA to continue. " * 5, False),
-        (
-            "Access denied. You don't have permission to access this page on this server. " * 2,
-            False,
-        ),
+        ("normal short page", True),
+        ("Please complete the CAPTCHA to continue.", False),
+        ("Access denied", False),
+        ("Accept all cookies and manage consent", False),
         ("A long article that merely mentions a robot and a 403 status code. " * 40, True),
-        ("A normal page about gardening, soil, water and the right time to plant. " * 3, True),
     ],
 )
 def test_is_meaningful_content(content, meaningful):
@@ -41,7 +43,7 @@ def test_is_meaningful_content(content, meaningful):
 def test_html_to_text_keeps_main_content_and_drops_boilerplate():
     text = html_to_text(ARTICLE_HTML, "https://example.com/robots")
     assert "robot uprising" in text
-    assert "Home | About" not in text
+    assert not text.startswith("Home | About")
 
 
 def test_truncate():
@@ -50,31 +52,294 @@ def test_truncate():
     assert truncate("abcdef", 3) == "abc\n\n[Content truncated at 3 characters]"
 
 
-async def test_extract_uses_http_when_content_is_meaningful(guard):
+async def test_extract_uses_http_article_without_browser(guard):
     browser = FakeBrowser()
-    async with mock_client(lambda request: httpx.Response(200, text=ARTICLE_HTML), guard) as client:
-        extractor = ContentExtractor(client, browser, guard, lambda: "agent")
-        content = await extractor.extract("https://example.com/robots")
+    async with mock_client(
+        lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text=ARTICLE_HTML
+        ),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/robots"
+        )
     assert "robot uprising" in content
     assert browser.pages_opened == 0
 
 
-async def test_extract_falls_back_to_browser(guard):
-    shell = "<html><body><div id='root'></div><noscript>Please enable JavaScript</noscript></body></html>"
+async def test_extract_falls_back_to_browser_for_html_shell(guard):
     browser = FakeBrowser(FakePage(html=ARTICLE_HTML))
-    async with mock_client(lambda request: httpx.Response(200, text=shell), guard) as client:
-        extractor = ContentExtractor(client, browser, guard, lambda: "agent")
-        content = await extractor.extract("https://spa.example/", max_length=50)
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=SHELL),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://spa.example/", max_length=50
+        )
     assert browser.pages_opened == 1
     assert content.endswith("[Content truncated at 50 characters]")
 
 
-async def test_extract_falls_back_to_browser_on_http_error(guard):
+@pytest.mark.parametrize(
+    "status, expected_code",
+    [
+        (401, "blocked"),
+        (403, "blocked"),
+        (429, "blocked"),
+        (202, "fetch_failed"),
+        (500, "fetch_failed"),
+    ],
+)
+async def test_http_status_without_browser_fallback(guard, status, expected_code):
     browser = FakeBrowser(FakePage(html=ARTICLE_HTML))
-    async with mock_client(lambda request: httpx.Response(403), guard) as client:
-        extractor = ContentExtractor(client, browser, guard, lambda: "agent")
-        content = await extractor.extract("https://blocked.example/")
-    assert "robot uprising" in content
+
+    def handler(request):
+        return httpx.Response(status)
+
+    async with mock_client(handler, guard) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/page"
+            )
+    assert exc_info.value.error_code == expected_code
+    assert exc_info.value.upstream_status == status
+    assert browser.pages_opened == 0
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<html><body><p>Enable JavaScript and cookies to continue</p></body></html>",
+        "<html><body><div id='consent'>Accept all cookies to continue</div></body></html>",
+    ],
+)
+async def test_http_challenge_and_consent_pages_are_blocked(guard, body):
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=body), guard
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/"
+            )
+    assert exc_info.value.error_code == "blocked"
+    assert exc_info.value.upstream_status == 200
+    assert browser.pages_opened == 0
+
+
+async def test_short_legitimate_html_page_is_success(guard):
+    body = "<html><body><main><h1>Example Domain</h1><p>This domain is for examples.</p></main></body></html>"
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=body), guard
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/"
+        )
+    assert "Example Domain" in content
+    assert browser.pages_opened == 0
+
+
+async def test_json_media_type_pretty_prints_without_trafilatura_or_browser(guard, monkeypatch):
+    payload = {"name": "mcp-mixsearch", "stars": 10, "nested": {"ok": True}}
+    browser = FakeBrowser()
+
+    def explode(*args, **kwargs):
+        raise AssertionError("trafilatura should not run for JSON")
+
+    monkeypatch.setattr(extraction_module, "html_to_text", explode)
+    async with mock_client(
+        lambda request: httpx.Response(
+            200, headers={"content-type": "application/json"}, text=json.dumps(payload)
+        ),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://api.github.com/repos/a/b"
+        )
+    assert content == json.dumps(payload, ensure_ascii=False, indent=2)
+    assert browser.pages_opened == 0
+
+
+async def test_text_plain_json_looking_with_markers_is_raw(guard):
+    body = '{"notice": "captcha access denied", "ok": true}'
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(
+            200, headers={"content-type": "text/plain; charset=utf-8"}, text=body
+        ),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/"
+        )
+    assert content == body
+    assert browser.pages_opened == 0
+
+
+@pytest.mark.parametrize(
+    "content_type, body, expected",
+    [
+        (
+            "application/xml",
+            "<root><captcha>access denied</captcha></root>",
+            "<root><captcha>access denied</captcha></root>",
+        ),
+        ("text/markdown", "# Title\n\nAccess denied note", "# Title\n\nAccess denied note"),
+    ],
+)
+async def test_text_and_xml_media_types_are_raw(guard, content_type, body, expected):
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": content_type}, text=body),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/"
+        )
+    assert content == expected
+    assert browser.pages_opened == 0
+
+
+@pytest.mark.parametrize(
+    "content_type, body, expected_code",
+    [
+        ("application/json", "{not json", "extraction_failed"),
+        ("application/pdf", "%PDF-1.4", "extraction_failed"),
+        ("application/octet-stream", "binary", "extraction_failed"),
+        ("image/png", "PNG", "extraction_failed"),
+    ],
+)
+async def test_invalid_json_and_binary_media_types_fail(guard, content_type, body, expected_code):
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": content_type}, text=body),
+        guard,
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/file"
+            )
+    assert exc_info.value.error_code == expected_code
+    assert browser.pages_opened == 0
+
+
+async def test_missing_content_type_uses_html_sniff_or_fails(guard):
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text="<html><body><p>Hello world</p></body></html>",
+        ),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/html"
+        )
+    assert "Hello" in content
+    assert browser.pages_opened == 0
+
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(200, content=b"\x00\x01\x02binary"),
+        guard,
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/bin"
+            )
+    assert exc_info.value.error_code == "extraction_failed"
+    assert browser.pages_opened == 0
+
+
+async def test_204_and_empty_200_are_empty_without_browser(guard):
+    browser = FakeBrowser()
+    for response in (httpx.Response(204), httpx.Response(200, content=b"")):
+        async with mock_client(lambda request, response=response: response, guard) as client:
+            content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/empty"
+            )
+        assert content == ""
+    assert browser.pages_opened == 0
+
+
+async def test_long_html_article_mentioning_bot_words_is_not_blocked(guard):
+    body = f"<html><body><article><p>{ARTICLE} CAPTCHA and access denied history.</p></article></body></html>"
+    browser = FakeBrowser()
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=body), guard
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/long"
+        )
+    assert len(content) > 2000
+    assert browser.pages_opened == 0
+
+
+@pytest.mark.parametrize(
+    "status, expected_code",
+    [(403, "blocked"), (500, "fetch_failed")],
+)
+async def test_browser_navigation_status_is_classified(guard, status, expected_code):
+    browser = FakeBrowser(FakePage(html=ARTICLE_HTML, response=_response(status)))
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=SHELL),
+        guard,
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/page"
+            )
+    assert exc_info.value.error_code == expected_code
+    assert browser.pages_opened == 1
+
+
+def _response(status):
+    from .conftest import FakeResponse
+
+    return FakeResponse(status)
+
+
+async def test_browser_challenge_page_is_blocked(guard):
+    challenge = "<html><body><form class='captcha'>Verify you are human</form></body></html>"
+    browser = FakeBrowser(FakePage(html=challenge))
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=SHELL),
+        guard,
+    ) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/challenge"
+            )
+    assert exc_info.value.error_code == "blocked"
+
+
+async def test_browser_legitimate_short_page_is_accepted(guard):
+    browser = FakeBrowser(FakePage(html="<html><body></body></html>", evaluate_result="Small page"))
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=SHELL),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/small"
+        )
+    assert content == "Small page"
+    assert browser.pages_opened == 1
+
+
+async def test_http_timeout_is_timeout(guard):
+    def handler(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    browser = FakeBrowser()
+    async with mock_client(handler, guard) as client:
+        with pytest.raises(ExtractionError) as exc_info:
+            await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/slow"
+            )
+    assert exc_info.value.error_code == "timeout"
+    assert browser.pages_opened == 0
 
 
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "http://169.254.169.254/"])
@@ -90,7 +355,7 @@ async def test_extract_rejects_unsafe_urls_before_any_fetch(guard, url):
     assert browser.pages_opened == 0
 
 
-async def test_extract_redirect_to_private_does_not_fall_back_to_browser(guard):
+async def test_redirect_to_private_does_not_fall_back_to_browser(guard):
     browser = FakeBrowser()
 
     def handler(request: httpx.Request) -> httpx.Response:

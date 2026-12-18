@@ -9,6 +9,7 @@ from typing import Iterator, Optional
 from urllib.parse import urlsplit
 
 _request_id: ContextVar[Optional[str]] = ContextVar("request_id", default=None)
+_result_index: ContextVar[Optional[int]] = ContextVar("result_index", default=None)
 
 _URL_RE = re.compile(r"https?://[^\s'\"<>]+")
 
@@ -21,6 +22,19 @@ def new_request_id() -> str:
 def current_request_id() -> Optional[str]:
     """Return the request id for the current async task, if any."""
     return _request_id.get()
+
+
+def current_result_index() -> Optional[int]:
+    return _result_index.get()
+
+
+@contextmanager
+def result_index_scope(result_index: Optional[int]) -> Iterator[None]:
+    token = _result_index.set(result_index)
+    try:
+        yield
+    finally:
+        _result_index.reset(token)
 
 
 def set_request_id(request_id: str) -> Token[Optional[str]]:

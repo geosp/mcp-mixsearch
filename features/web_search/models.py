@@ -48,7 +48,9 @@ FallbackReason = Literal[
     "results_below_limit",
 ]
 ExtractionStatus = Literal["not_requested", "success", "empty", "error"]
-ExtractionErrorCode = Literal["url_not_allowed", "fetch_failed", "timeout", "extraction_failed"]
+ExtractionErrorCode = Literal[
+    "url_not_allowed", "fetch_failed", "timeout", "extraction_failed", "blocked"
+]
 SearchFailureReason = Literal["all_engines_failed", "no_applicable_engine"]
 
 EXTRACTION_ERROR_MESSAGES: Dict[ExtractionErrorCode, str] = {
@@ -56,6 +58,7 @@ EXTRACTION_ERROR_MESSAGES: Dict[ExtractionErrorCode, str] = {
     "fetch_failed": "Could not fetch page content",
     "timeout": "Content extraction timed out",
     "extraction_failed": "Could not extract page content",
+    "blocked": "Page is blocked or requires verification",
 }
 
 

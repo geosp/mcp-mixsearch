@@ -41,7 +41,7 @@ from .models import (
     SearchStatus,
     exception_class_chain,
 )
-from .observability import current_request_id, request_scope
+from .observability import current_request_id, request_scope, result_index_scope
 from .row_validation import validate_rows
 from .url_safety import (
     ProviderURLResolver,
@@ -322,9 +322,10 @@ class WebSearchService:
             start = time.monotonic()
             logger.info("Extracting single page: request_id=%s url_chars=%d", request_id, len(url))
             try:
-                return await self.extractor.extract(
-                    url, max_content_length or self.max_content_length
-                )
+                with result_index_scope(1):
+                    return await self.extractor.extract(
+                        url, max_content_length or self.max_content_length
+                    )
             finally:
                 logger.info(
                     "Single page extraction completed: request_id=%s duration_ms=%.1f",
@@ -673,12 +674,15 @@ class WebSearchService:
         semaphore = asyncio.Semaphore(self.max_concurrent_requests)
         max_length = max_content_length or self.max_content_length
 
-        async def extract_with_semaphore(result: SearchResult) -> None:
+        async def extract_with_semaphore(index: int, result: SearchResult) -> None:
+            request_id = current_request_id()
+            started = time.monotonic()
             async with semaphore:
                 try:
-                    content = await self.extractor.extract(result.url, max_length)
+                    with result_index_scope(index):
+                        content = await self.extractor.extract(result.url, max_length)
                     result.full_content = content
-                    if content.strip():
+                    if content:
                         result.content_preview = (
                             content[:PREVIEW_CHARS] + "..."
                             if len(content) > PREVIEW_CHARS
@@ -693,6 +697,14 @@ class WebSearchService:
                         result.fetch_status = "empty"
                     result.error_code = None
                     result.error = None
+                    logger.info(
+                        "content extraction result: request_id=%s result_index=%d status=%s words=%d duration_ms=%.1f",
+                        request_id,
+                        index,
+                        result.fetch_status,
+                        result.word_count,
+                        (time.monotonic() - started) * 1000,
+                    )
                 except Exception as exc:
                     result.full_content = ""
                     result.content_preview = ""
@@ -702,9 +714,14 @@ class WebSearchService:
                     result.error_code = code
                     result.error = EXTRACTION_ERROR_MESSAGES[code]
                     logger.warning(
-                        "Content extraction failed: code=%s exceptions=%s",
+                        "content extraction failed: request_id=%s result_index=%d code=%s exceptions=%s duration_ms=%.1f",
+                        request_id,
+                        index,
                         code,
                         exception_class_chain(exc),
+                        (time.monotonic() - started) * 1000,
                     )
 
-        await asyncio.gather(*[extract_with_semaphore(r) for r in results])
+        await asyncio.gather(
+            *[extract_with_semaphore(index, result) for index, result in enumerate(results, 1)]
+        )

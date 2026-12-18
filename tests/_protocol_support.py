@@ -17,6 +17,7 @@ import httpx  # noqa: E402
 
 import server  # noqa: E402
 from config import AppConfig  # noqa: E402
+from features.web_search.extraction import ExtractionError  # noqa: E402
 from features.web_search.models import SearchResult  # noqa: E402
 from features.web_search.service import WebSearchService  # noqa: E402
 from features.web_search.url_safety import URLGuard  # noqa: E402
@@ -79,6 +80,10 @@ class _ProtocolEngine:
                 return [_mcp_result("https://blank.example")]
             if query == "extract_fail":
                 return [_mcp_result("https://boom.example")]
+            if query == "extract_blocked":
+                return [_mcp_result("https://challenge.example/blocked")]
+            if query == "extract_json":
+                return [_mcp_result("https://api.example/repo")]
             if query == "fallback_fail":
                 return [_mcp_result()]
             return [_mcp_result()]
@@ -95,6 +100,8 @@ class _ProtocolEngine:
             "blocked",
             "extract_empty",
             "extract_fail",
+            "extract_blocked",
+            "extract_json",
             "partial_zero",
         ):
             return []
@@ -112,6 +119,10 @@ class _ControlledExtractor:
             raise RuntimeError("secret extractor internal detail")
         if url.startswith("https://blank.example"):
             return ""
+        if url.startswith("https://challenge.example"):
+            raise ExtractionError("blocked", upstream_status=403)
+        if url.startswith("https://api.example/repo"):
+            return '{\n  "name": "mcp"\n}'
         return await self._real.extract(url, max_length)
 
 
@@ -124,7 +135,12 @@ def _build_service() -> WebSearchService:
             }
         )
     )
-    http_client = mock_client(lambda request: httpx.Response(200, text=ARTICLE_HTML), guard)
+    http_client = mock_client(
+        lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text=ARTICLE_HTML
+        ),
+        guard,
+    )
     service = WebSearchService(
         AppConfig().web_search,
         guard=guard,
@@ -137,6 +153,8 @@ def _build_service() -> WebSearchService:
         fallback_engine=_ProtocolEngine("Fallback", "fallback", frozenset({"web"})),
     )
     service.extractor = _ControlledExtractor(service.extractor)  # type: ignore[assignment]
+    service.retry_base_delay_seconds = 0.0
+    service.retry_max_delay_seconds = 0.0
     return service
 
 

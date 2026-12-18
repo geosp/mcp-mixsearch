@@ -17,7 +17,12 @@ from mcp.types import TextContent
 from mcp_service_kit.utils import inject_docstring, load_instruction
 
 from .filters import SearchFilters
-from .models import FallbackDecision, SearchExecutionError, exception_class_chain
+from .models import (
+    EXTRACTION_ERROR_MESSAGES,
+    FallbackDecision,
+    SearchExecutionError,
+    exception_class_chain,
+)
 from .observability import current_request_id, new_request_id, request_scope
 from .schemas import (
     EngineOutcomeItem,
@@ -350,8 +355,12 @@ async def _call_single_page(
             text=_provider_error_text("url_not_allowed", message, details),
         )
     except Exception as exc:
-        if isinstance(getattr(exc, "error_code", None), str):
-            code = str(getattr(exc, "error_code"))
+        extraction_code = getattr(exc, "error_code", None)
+        if isinstance(extraction_code, str):
+            provider_code = (
+                "extraction_blocked" if extraction_code == "blocked" else extraction_code
+            )
+            message = EXTRACTION_ERROR_MESSAGES.get(cast(Any, extraction_code), str(exc))
             details = {
                 "request_id": request_id,
                 "upstream_status": getattr(exc, "upstream_status", None),
@@ -359,14 +368,14 @@ async def _call_single_page(
             logger.warning(
                 "MCP tool %r failed: code=%s request_id=%s",
                 "get_single_web_page_content",
-                code,
+                provider_code,
                 request_id,
             )
             return error_envelope(
-                code,
-                str(exc),
+                provider_code,
+                message,
                 details,
-                text=_provider_error_text(code, str(exc), details),
+                text=_provider_error_text(provider_code, message, details),
             )
         _log_failure("get_single_web_page_content", "internal_error", exc, request_id)
         return _internal_error("get_single_web_page_content", request_id)

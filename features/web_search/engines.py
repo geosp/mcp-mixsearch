@@ -26,6 +26,10 @@ from ddgs.exceptions import (
 )
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from .block_markers import (
+    BLOCKED_PAGE_SELECTORS,
+    page_text_looks_blocked,
+)
 from .browser import BrowserManager
 from .filters import SearchFilters
 from .models import (
@@ -42,26 +46,6 @@ logger = logging.getLogger(__name__)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 
-BLOCKED_PAGE_PHRASES = (
-    "verify you are human",
-    "are you a robot",
-    "unusual traffic",
-    "bot detection",
-    "access denied",
-    "complete the captcha",
-    "enable javascript and cookies",
-)
-BLOCKED_PAGE_SELECTORS = (
-    "#anomaly-form",
-    ".anomaly-modal",
-    ".anomaly-form",
-    ".captcha",
-    "#captcha",
-    "[class*='anomaly']",
-    "[class*='captcha']",
-    "[id*='anomaly']",
-    "[id*='captcha']",
-)
 NO_RESULTS_PAGE_PHRASES = (
     "no results",
     "no results found",
@@ -79,8 +63,7 @@ NO_RESULTS_SELECTORS = (
 
 
 def _page_has_blocked_text(page_text: str) -> bool:
-    lower = page_text.lower()
-    return any(phrase in lower for phrase in BLOCKED_PAGE_PHRASES)
+    return page_text_looks_blocked(page_text)
 
 
 def _page_has_no_results_text(page_text: str) -> bool:

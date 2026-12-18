@@ -924,6 +924,7 @@ def test_advertised_schema_requires_fields_and_rejects_unknown_enums():
         "fetch_failed",
         "timeout",
         "extraction_failed",
+        "blocked",
     }
     base = {
         "query": "q",
