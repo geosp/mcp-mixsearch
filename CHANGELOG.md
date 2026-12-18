@@ -21,7 +21,7 @@ that changes behavior, configuration or tool output.
   `no_applicable_engine`) and `details.engine_outcomes` when no applicable engine succeeds. (#28)
 - Extraction `fetch_status` vocabulary `not_requested | success | empty | error` with
   schema-enforced enum and boundary-model validation of matching content/preview/word-count/error
-  fields; extraction errors are preserved per result. (#28)
+  fields; extraction failures carry stable `error_code` and sanitized messages per result. (#28)
 - Service Kit v0.4.1, which normalizes framework tool-execution failures into structured
   `invalid_arguments`, `unknown_tool`, `tool_error`, `authorization_error` and `internal_error`
   envelopes. (#28)
@@ -34,12 +34,13 @@ that changes behavior, configuration or tool output.
   or ingesting. See `docs/compatibility.md` for the 2.0.0 → 3.0.0 migration. (#28)
 - **Breaking:** full-search `include_content=False` now reports `fetch_status: "not_requested"` (not
   `"success"`), `success` requires non-null non-empty content, a blank extraction reports `"empty"`,
-  and failed extraction preserves the actual error with null content. (#28)
+  and failed extraction reports a stable `error_code` and fixed sanitized `error` message with null content. (#28)
 - **Breaking:** provider errors are classified and redacted: search execution failure is
   `search_failed` with safe details, unexpected service/formatting/model-building failures are
   `internal_error` with a fixed safe message, and `url_not_allowed` keeps only the URL guard's safe
-  domain reason. Raw exception text/tracebacks are no longer exposed in tool errors or provider logs
-  (per-result extraction `error` text is intentionally preserved). Framework errors now carry
+  domain reason. Raw exception text/tracebacks are no longer exposed in tool errors, provider logs
+  or per-result extraction errors; extraction failures expose stable `error_code` values and
+  sanitized messages. Framework errors now carry
   `structuredContent.error.code` via Service Kit v0.4.1 instead of bare text. (#28)
 - Version bumped to **3.0.0** for the breaking search/extraction/error contract; Service Kit pinned to
   `v0.4.1` in `pyproject.toml` and `uv.lock`. (#28)
@@ -59,10 +60,16 @@ that changes behavior, configuration or tool output.
   controlled engines/extractor across stdio, Streamable HTTP, eager and dynamic modes. (#28)
 - Engine attempts returning a non-list result or raising their own `TimeoutError` are recorded as
   `error` outcomes instead of turning the call into `internal_error` or a provider timeout;
-  `timeout` is reserved for the provider's per-engine time limit. Extraction exceptions whose
-  `__str__` raises fall back to the exception class name while keeping the search successful.
-  Contract docs/examples define timeout precisely, show realistic engine sets including
+  `timeout` is reserved for the provider's per-engine time limit. Contract docs/examples define
+  timeout precisely, show realistic engine sets including
   `DuckDuckGo`, and note that `no_applicable_engine` requires custom engine configurations. (#28)
+- DuckDuckGo HTML and Brave browser scraping now recognize genuine no-match pages versus
+  anti-bot/blocked, malformed or unrecognized responses. Blocked/unrecognized pages raise engine
+  errors (`error` outcomes, partial or `search_failed`) rather than masquerading as legitimate empty
+  results; deterministic tests cover each page class through engine and service paths. (#28)
+- Provider extraction failures expose stable `error_code` values
+  (`url_not_allowed`, `fetch_failed`, `timeout`, `extraction_failed`) and fixed sanitized `error`
+  messages; raw exception text is retained only as class names/codes in server-side logs. (#28)
 
 ## [2.0.0] - 2026-12-16
 

@@ -77,6 +77,8 @@ class _ProtocolEngine:
                 return [_mcp_result("http://intranet.internal/admin")]
             if query == "extract_empty":
                 return [_mcp_result("https://blank.example")]
+            if query == "extract_fail":
+                return [_mcp_result("https://boom.example")]
             if query == "fallback_fail":
                 return [_mcp_result()]
             return [_mcp_result()]
@@ -92,6 +94,7 @@ class _ProtocolEngine:
             "malformed",
             "blocked",
             "extract_empty",
+            "extract_fail",
             "partial_zero",
         ):
             return []

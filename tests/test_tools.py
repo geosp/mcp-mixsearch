@@ -42,7 +42,8 @@ class FakeService:
                     "description": "B",
                     "full_content": "",
                     "fetch_status": "error",
-                    "error": "timeout",
+                    "error_code": "timeout",
+                    "error": "Content extraction timed out",
                 },
             ],
         }
@@ -134,7 +135,7 @@ async def test_full_web_search_formats_results_and_errors(client, service):
         "**2. Broken**\n"
         "URL: https://b.example\n"
         "Description: B\n"
-        "\n**Content Extraction Failed:** timeout\n"
+        "\n**Content Extraction Failed:** Content extraction timed out\n"
         "\n---\n\n"
     )
 

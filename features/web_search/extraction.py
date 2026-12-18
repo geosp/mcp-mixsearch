@@ -15,6 +15,7 @@ import trafilatura
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from .browser import BrowserManager
+from .models import ExtractionErrorCode
 from .url_safety import UnsafeURLError, URLGuard
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,17 @@ BOT_PHRASES = (
     "enable javascript",
 )
 NETWORK_IDLE_TIMEOUT_MS = 5_000
+
+
+def classify_extraction_error(exc: BaseException) -> ExtractionErrorCode:
+    """Map an extraction failure to a stable code without exposing exception text"""
+    if isinstance(exc, UnsafeURLError):
+        return "url_not_allowed"
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException, PlaywrightTimeoutError)):
+        return "timeout"
+    if isinstance(exc, (httpx.HTTPError, OSError)):
+        return "fetch_failed"
+    return "extraction_failed"
 
 
 def is_meaningful_content(content: str) -> bool:

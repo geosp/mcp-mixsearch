@@ -9,7 +9,7 @@ A comprehensive Model Context Protocol (MCP) server for advanced web search func
 - **Full Content Extraction**: Main-content extraction with [trafilatura](https://trafilatura.readthedocs.io), rendering JavaScript pages in a shared headless Firefox when needed
 - **Safe Fetching**: Only public http(s) URLs are fetched (see [Security](#security))
 - **Two Transports**: MCP over stdio or streamable HTTP, built on [mcp-service-kit](https://github.com/geosp/mcp-service-kit)
-- **Structured Results**: typed `outputSchema`/`structuredContent` with explicit `success`/`partial`/`empty` status, ordered `engine_outcomes`, and schema-enforced extraction states (`not_requested`/`success`/`empty`/`error`). See [docs/tool-contract.md](docs/tool-contract.md) and [docs/compatibility.md](docs/compatibility.md)
+- **Structured Results**: typed `outputSchema`/`structuredContent` with explicit `success`/`partial`/`empty` status, ordered `engine_outcomes`, schema-enforced extraction states (`not_requested`/`success`/`empty`/`error`), and stable sanitized extraction `error_code` values (`url_not_allowed`/`fetch_failed`/`timeout`/`extraction_failed`). See [docs/tool-contract.md](docs/tool-contract.md) and [docs/compatibility.md](docs/compatibility.md)
 - **Graceful Fallbacks**: A failing or slow engine is recorded as an `error`/`timeout` outcome and skipped; browser-based search fills in when too few results come back. When no applicable engine succeeds, search tools return a structured `search_failed` error with `details.reason` and `engine_outcomes`
 
 ## Quick Start
@@ -96,7 +96,7 @@ Run `uv run mcp-mixsearch --help` for all options, including `--log-level`.
 
 ### Multi-Engine Architecture
 The cheap engines are queried in parallel, each with its own timeout (`ENGINE_TIMEOUT_SECONDS`,
-10 s by default). Each configured engine attempt is reported in `engine_outcomes`; an engine that fails, times out, or does not support the source is not counted as a successful search, and a search with any applicable failure is `partial` (all successful with no matches is `empty`). See [docs/tool-contract.md](docs/tool-contract.md) for the full wire contract:
+10 s by default). Each configured engine attempt is reported in `engine_outcomes`; an engine that fails, times out, or does not support the source is not counted as a successful search, and a search with any applicable failure is `partial` (all successful with no matches is `empty`). Scraping engines distinguish genuine no-match pages from anti-bot/blocked, malformed or unrecognized pages, which are recorded as engine errors rather than legitimate empty results. See [docs/tool-contract.md](docs/tool-contract.md) for the full wire contract:
 
 - **Brave Search API** (`BraveAPI`): only when `BRAVE_API_KEY` is set (web and news)
 - **DDGS**: metasearch library, `backend` from `DDGS_BACKEND` (`auto` by default)

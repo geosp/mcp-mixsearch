@@ -267,8 +267,9 @@ async def test_extraction_states_over_wire(transport: str):
                 )
                 item = empty.structured_content["results"][0]
                 assert item["fetch_status"] == "empty"
-                assert item["full_content"] is None and item["error"] is None
-                # failed extraction keeps the result, preserves the error, and stays valid
+                assert item["full_content"] is None
+                assert item["error_code"] is None and item["error"] is None
+                # blocked URL extraction is a sanitized per-result error_code, not raw exception text
                 failed = await _invoke(
                     c,
                     "full_web_search",
@@ -278,9 +279,29 @@ async def test_extraction_states_over_wire(transport: str):
                 jsonschema.validate(failed.structured_content, schema)
                 item = failed.structured_content["results"][0]
                 assert item["fetch_status"] == "error"
-                assert "not a public address" in item["error"]
+                assert item["error_code"] == "url_not_allowed"
+                assert item["error"] == "URL is not allowed by the safety policy"
                 assert item["full_content"] is None
+                assert "not a public address" not in str(failed.structured_content)
                 assert "Content Extraction Failed" in failed.content[0].text
+                # extraction exception is sanitized by code; raw internal detail never leaves provider
+                extraction_failed = await _invoke(
+                    c,
+                    "full_web_search",
+                    {"query": "extract_fail", "limit": 1, "include_content": True},
+                )
+                assert not extraction_failed.is_error
+                jsonschema.validate(extraction_failed.structured_content, schema)
+                item = extraction_failed.structured_content["results"][0]
+                assert item["fetch_status"] == "error"
+                assert item["error_code"] == "extraction_failed"
+                assert item["error"] == "Could not extract page content"
+                assert "secret extractor internal detail" not in str(
+                    extraction_failed.structured_content
+                )
+                assert "**Content Extraction Failed:** Could not extract page content" in (
+                    extraction_failed.content[0].text
+                )
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])

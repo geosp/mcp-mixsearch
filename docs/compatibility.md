@@ -43,16 +43,19 @@ sha/digest if you need to stay on 2.0.0.
    in `not_requested | success | empty | error` and matching content fields: `not_requested` for
    `include_content=False` (previously reported `success`), `success` with non-null non-empty
    `full_content`/`content_preview` and `word_count > 0`, `empty` with null content and `0` words,
-   and `error` with null content and the actual extraction `error` text preserved. Boundary
-   validation rejects inconsistent combinations before serialization. A failed extraction remains a
-   successful search call with a per-result error.
+   and `error` with null content, `0` words, a stable `error_code`
+   (`url_not_allowed | fetch_failed | timeout | extraction_failed`) and its fixed sanitized `error`
+   message. Boundary validation rejects inconsistent combinations before serialization. A failed
+   extraction remains a successful search call with a per-result `error_code`/`error` pair; raw
+   exception text is never exposed.
 
 4. **Provider errors are classified and redacted.** Search execution failure maps to `search_failed`
    with details; unexpected service/formatting/model-building errors map to `internal_error` with the
    fixed safe message `Tool '<name>' failed with an internal error` (no raw exception text,
    traceback or secrets); disallowed single-page URLs map to `url_not_allowed` with the URL guard's
    safe domain reason. Provider logs record tool/engine name, code and exception class names only.
-   Per-result extraction `error` text is the intentional exception.
+   Unrecognized, malformed or anti-bot scraping-engine pages are engine errors (never legitimate
+   `empty` results). No tool output or provider log exposes raw exception text.
 
 5. **Framework errors are structured by Service Kit v0.4.1.** Missing/invalid arguments return
    `invalid_arguments` (with `details.tool` and per-field errors), unknown tools return `unknown_tool`,
@@ -71,10 +74,10 @@ sha/digest if you need to stay on 2.0.0.
    not point a 2.0.0-validating client at it. A 2.0.0 consumer keeps a pre-merge sha/digest (or a
    published `v2.0.0` tag) until it is ready to adopt this contract. Rollback redeploys that pre-merge
    artifact together with the matching consumer version.
-2. **Regenerate from the advertised `outputSchema`.** The schema adds required `engine_outcomes` and
-   constrains `status`/`fetch_status` enums; models with `additionalProperties: false` built against
-   2.0.0 will reject 3.0.0 payloads until updated. Validate every payload against the live advertised
-   schema.
+2. **Regenerate from the advertised `outputSchema`.** The schema adds required `engine_outcomes`
+   and `error_code` and constrains `status`/`fetch_status`/`error_code` enums; models with
+   `additionalProperties: false` built against 2.0.0 will reject 3.0.0 payloads until updated.
+   Validate every payload against the live advertised schema.
 3. **Branch on status and outcomes, not just results.**
    - `isError == true` + `error.code == "search_failed"` → search execution failed; retry/back off or
      report an outage. Read `details.reason` and `details.engine_outcomes` for diagnostics.
@@ -85,8 +88,9 @@ sha/digest if you need to stay on 2.0.0.
      `unsupported` engines, which are informational.
 4. **Check `fetch_status` explicitly.** Treat only `"success"` as extracted content. `"not_requested"`
    (including every `include_content=False` call), `"empty"`, and `"error"` all have null
-   `full_content`/`content_preview`; do not mark them as fetched or blank-extracted. Use the
-   per-result `error` only when `fetch_status == "error"`.
+   `full_content`/`content_preview`; do not mark them as fetched or blank-extracted. When
+   `fetch_status == "error"`, branch on the stable `error_code` and display the fixed sanitized
+   `error` message; do not expect or log raw exception text.
 5. **Replace prose error parsing with codes.** Branch on `isError`, then `error.code`. Handle
    provider codes (`search_failed`, `url_not_allowed`, `internal_error`) and kit codes
    (`invalid_arguments`, `unknown_tool`, `tool_error`, `authorization_error`,
@@ -116,3 +120,7 @@ do not pin the untagged 2.0.0 baseline or rely on 2.0.0 framework errors lacking
 | `tool_error` | Service Kit | Tool raised a framework `ToolError` |
 | `authorization_error` | Service Kit | Framework authorization rejection when configured |
 | `output_validation_failed` | Service Kit | Output failed the advertised `outputSchema` (`details.structured_content`) |
+
+Per-result extraction uses its own stable codes (`url_not_allowed`, `fetch_failed`, `timeout`,
+`extraction_failed`) in `results[].error_code` with fixed sanitized `results[].error` messages, separate
+from the tool-level `error.code` envelope above.

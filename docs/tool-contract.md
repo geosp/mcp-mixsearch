@@ -57,6 +57,11 @@ results are below `limit`; its outcome appears only when it was attempted. A pri
 returns only unusable rows (missing/blank URLs) can report `success` with `result_count > 0` while
 fusion drops those rows and the response status is `empty`. Engine outcomes carry no exception text.
 
+Scraping engines distinguish genuine no-match pages from anti-bot/challenge, malformed or
+unrecognized upstream responses: a recognized no-results page returns an `empty` outcome, while a
+blocked or unrecognized page is raised as an engine error and recorded as `error` (it is never
+treated as a legitimate empty search). The provider logs only the exception class name.
+
 In the shipped engine set DDGS supports all four sources and unknown sources fall back to `web`,
 so `no_applicable_engine` arises only when a custom engine configuration exposes no engine for the
 requested source; it is retained as a documented contract state for restricted/custom engine sets.
@@ -77,21 +82,26 @@ Top-level fields above, plus result items:
 | `content_preview` | string \| null | Short preview (`null` unless `fetch_status="success"`) |
 | `word_count` | integer | Whitespace-token count of the extracted text (`0` unless success) |
 | `fetch_status` | `"not_requested" \| "success" \| "empty" \| "error"` | Extraction state for this result |
-| `error` | string \| null | Preserved extraction error text when `fetch_status="error"`, else null |
+| `error_code` | `"url_not_allowed" \| "fetch_failed" \| "timeout" \| "extraction_failed"` \| null | Stable extraction error code when `fetch_status="error"`, else null |
+| `error` | string \| null | Sanitized client-facing message for `error_code` when `fetch_status="error"`, else null |
 
 Extraction states (the advertised JSON Schema enforces the enum and requires the field; boundary
 validation enforces the matching field combination before the response is returned):
 
-| `fetch_status` | When | `full_content` / `content_preview` | `word_count` | `error` |
-| --- | --- | --- | --- | --- |
-| `not_requested` | `include_content=False` | both null | 0 | null |
-| `success` | extraction returned usable text | both non-null, non-empty | > 0 | null |
-| `empty` | extraction completed with no usable text | both null | 0 | null |
-| `error` | extraction raised | both null | 0 | actual extraction error text |
+| `fetch_status` | When | `full_content` / `content_preview` | `word_count` | `error_code` | `error` |
+| --- | --- | --- | --- | --- | --- |
+| `not_requested` | `include_content=False` | both null | 0 | null | null |
+| `success` | extraction returned usable text | both non-null, non-empty | > 0 | null | null |
+| `empty` | extraction completed with no usable text | both null | 0 | null | null |
+| `error` | extraction raised | both null | 0 | one of the four stable codes | fixed sanitized message for the code |
 
 A result whose extraction failed still appears and the search call remains a success (partial
-extraction failure is not a tool failure). Extraction error text is the one place exception-derived
-text is exposed; tool-level errors do not expose raw exception text.
+extraction failure is not a tool failure). `error_code` and `error` are a fixed pair:
+`url_not_allowed` -> `"URL is not allowed by the safety policy"`, `fetch_failed` -> `"Could not fetch
+page content"`, `timeout` -> `"Content extraction timed out"`, and `extraction_failed` -> `"Could not
+extract page content"`. Raw exception messages, tracebacks, upstream bodies and secrets are never
+exposed in provider output or logs; server-side diagnostics retain only the error code and exception
+class chain.
 
 Success example:
 
@@ -113,7 +123,8 @@ Success example:
       "content_preview": "The Model Context Protocol (MCP) is ...",
       "word_count": 204,
       "fetch_status": "success",
-      "error": null
+      "error": null,
+      "error_code": null
     },
     {
       "title": "Some unreachable page",
@@ -129,7 +140,8 @@ Success example:
       "content_preview": null,
       "word_count": 0,
       "fetch_status": "error",
-      "error": "timed out after 10s"
+      "error": "Content extraction timed out",
+      "error_code": "timeout"
     }
   ],
   "total_results": 2,
@@ -177,7 +189,8 @@ Partial-success example (one engine failed, one succeeded; results are still usa
       "content_preview": null,
       "word_count": 0,
       "fetch_status": "not_requested",
-      "error": null
+      "error": null,
+      "error_code": null
     }
   ],
   "total_results": 1,
@@ -337,9 +350,10 @@ surface as protocol errors rather than tool results.
 | `authorization_error` | Service Kit v0.4.1 | Framework authorization rejection, when configured. |
 | `output_validation_failed` | Service Kit v0.4.1 | Provider output did not match the advertised `outputSchema`; `details.structured_content` carries the rejected payload. |
 
-Provider error content and structured errors omit raw exception text, tracebacks, upstream bodies and
-secrets (the per-result extraction `error` text above is preserved by design). Provider diagnostic logs
-record tool/engine name, code and exception class names only.
+Provider error content, structured errors and per-result extraction errors omit raw exception text,
+tracebacks, upstream bodies and secrets; extraction failures use the stable `error_code` plus
+sanitized message above. Provider diagnostic logs record tool/engine name, code and exception class
+names only.
 
 `search_failed` example:
 

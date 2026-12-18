@@ -30,7 +30,15 @@ SearchStatus = Literal["success", "partial", "empty"]
 EngineStatus = Literal["success", "empty", "error", "timeout", "unsupported"]
 EngineRole = Literal["primary", "fallback"]
 ExtractionStatus = Literal["not_requested", "success", "empty", "error"]
+ExtractionErrorCode = Literal["url_not_allowed", "fetch_failed", "timeout", "extraction_failed"]
 SearchFailureReason = Literal["all_engines_failed", "no_applicable_engine"]
+
+EXTRACTION_ERROR_MESSAGES: Dict[ExtractionErrorCode, str] = {
+    "url_not_allowed": "URL is not allowed by the safety policy",
+    "fetch_failed": "Could not fetch page content",
+    "timeout": "Content extraction timed out",
+    "extraction_failed": "Could not extract page content",
+}
 
 
 @dataclass
@@ -46,6 +54,7 @@ class SearchResult:
     timestamp: str = field(default_factory=utc_now_iso)
     published_date: Optional[str] = None
     fetch_status: ExtractionStatus = "not_requested"
+    error_code: Optional[ExtractionErrorCode] = None
     error: Optional[str] = None
     engines: List[str] = field(default_factory=list)
 
@@ -65,6 +74,18 @@ class EngineOutcome:
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
+
+
+class SearchEngineResponseError(Exception):
+    """Raised when an engine returns an unrecognized or malformed results page"""
+
+
+class SearchEngineBlockedError(SearchEngineResponseError):
+    """Raised when an engine receives an anti-bot or blocked page"""
+
+
+class SearchEngineUnexpectedResponseError(SearchEngineResponseError):
+    """Raised when an engine page is neither results nor a recognized no-results page"""
 
 
 class SearchExecutionError(Exception):

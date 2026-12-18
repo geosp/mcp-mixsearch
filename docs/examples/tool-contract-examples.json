@@ -17,7 +17,8 @@
           "content_preview": "The Model Context Protocol (MCP) is ...",
           "word_count": 204,
           "fetch_status": "success",
-          "error": null
+          "error": null,
+          "error_code": null
         },
         {
           "title": "Some unreachable page",
@@ -33,7 +34,8 @@
           "content_preview": null,
           "word_count": 0,
           "fetch_status": "error",
-          "error": "timed out after 10s"
+          "error": "Content extraction timed out",
+          "error_code": "timeout"
         }
       ],
       "total_results": 2,
@@ -76,7 +78,8 @@
           "content_preview": null,
           "word_count": 0,
           "fetch_status": "not_requested",
-          "error": null
+          "error": null,
+          "error_code": null
         }
       ],
       "total_results": 1,

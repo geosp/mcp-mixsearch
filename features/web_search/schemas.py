@@ -13,8 +13,10 @@ from mcp.types import TextContent
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .models import (
+    EXTRACTION_ERROR_MESSAGES,
     EngineRole,
     EngineStatus,
+    ExtractionErrorCode,
     ExtractionStatus,
     SearchStatus,
     utc_now_iso,
@@ -43,6 +45,7 @@ class SearchResultItem(BaseModel):
     content_preview: Optional[str]
     word_count: int
     fetch_status: ExtractionStatus
+    error_code: Optional[ExtractionErrorCode]
     error: Optional[str]
 
     @model_validator(mode="after")
@@ -52,10 +55,12 @@ class SearchResultItem(BaseModel):
                 self.full_content is not None
                 or self.content_preview is not None
                 or self.word_count != 0
+                or self.error_code is not None
                 or self.error is not None
             ):
                 raise ValueError(
-                    f"{self.fetch_status} extraction requires null content/preview/error and 0 words"
+                    f"{self.fetch_status} extraction requires null content/preview/error_code/error"
+                    " and 0 words"
                 )
         elif self.fetch_status == "success":
             if (
@@ -64,21 +69,25 @@ class SearchResultItem(BaseModel):
                 or self.content_preview is None
                 or not self.content_preview.strip()
                 or self.word_count <= 0
+                or self.error_code is not None
                 or self.error is not None
             ):
                 raise ValueError(
-                    "successful extraction requires non-empty content/preview, words > 0, no error"
+                    "successful extraction requires non-empty content/preview, words > 0,"
+                    " no error_code/error"
                 )
         elif self.fetch_status == "error":
             if (
                 self.full_content is not None
                 or self.content_preview is not None
                 or self.word_count != 0
+                or self.error_code is None
                 or self.error is None
-                or not self.error.strip()
+                or self.error != EXTRACTION_ERROR_MESSAGES[self.error_code]
             ):
                 raise ValueError(
-                    "failed extraction requires null content/preview, 0 words and a non-empty error"
+                    "failed extraction requires null content/preview, 0 words, a stable error_code"
+                    " and its sanitized message"
                 )
         return self
 
@@ -168,6 +177,7 @@ def build_search_response(data: Dict[str, Any]) -> SearchResponse:
             content_preview=_blank_to_none(result.get("content_preview", "")),
             word_count=result.get("word_count", 0),
             fetch_status=result.get("fetch_status", "not_requested"),
+            error_code=result.get("error_code") or None,
             error=result.get("error") or None,
         )
         for result in data["results"]

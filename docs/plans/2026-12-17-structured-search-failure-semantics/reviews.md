@@ -168,3 +168,22 @@ all accepted items (IR1-N2, IR1-N10, IR1-N22, IR2-N2, IR2-N10, IR2-S5) not reope
 | N12 | Nit | `test_structured_output.py` | `pytest.raises(Exception)` could pass on unrelated failures | fixed: narrowed schema tests to `pydantic.ValidationError` |
 
 All actionable Nits fixed and verified; no findings accepted without change from this review.
+
+## 2026-12-18 · remaining review findings · PR #29 · fixed
+Findings supplied by the owner after independent review round 03; raw copy saved at
+`docs/reviews/2026-12-17-structured-search-failure-semantics/raw/review-04-remaining-findings.md`.
+These findings supersede the earlier R4/D3 decision to preserve raw per-result extraction error text
+and add engine response recognition for scraping engines; recorded in `docs/decision-log.md` and
+ADR-0004 (supersedes ADR-0003).
+
+| ID | Sev | Location | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| R4-F1 | Major | `engines.py` DuckDuckGo HTML and Brave browser | Blocked/anti-bot, malformed or unrecognized upstream pages returned `[]`, which the service could classify as legitimate `empty` | fixed: added `SearchEngineBlockedError`/`SearchEngineUnexpectedResponseError`; DuckDuckGo HTML recognizes `.no-results`/`.result--no-result`/no-results text and blocked selectors/phrases, requires HTTP 200, and rejects malformed `.result` nodes or unknown HTML; Brave browser evaluates `{results, bodyText, blocked}`, recognizes no-results vs blocked vs unexpected and rejects malformed payloads; both raise so `_run_engine` records `error` (partial or `search_failed`). Deterministic tests in `test_engines.py` cover genuine no-match, blocked, unexpected, malformed, non-200, and service integration. |
+| R4-F2 | Medium (security) | `service.py`, `schemas.py`, `models.py`, docs | Raw extraction exception messages were exposed in structured responses and Markdown and could contain sensitive URLs/credentials/internal details | fixed: added `ExtractionErrorCode` (`url_not_allowed|fetch_failed|timeout|extraction_failed`) and fixed `EXTRACTION_ERROR_MESSAGES`; `classify_extraction_error` maps exceptions by type; `SearchResult.error_code`/`error` carry stable code + sanitized message; boundary model enforces the fixed pair and rejects raw/unknown messages; Markdown renders only the sanitized message; server logs record `code` + exception class chain only. Tests cover blocked/URL guard, exception types, raw-secret non-disclosure, schema pair validation, protocol stdio/HTTP x eager/dynamic, and docs/examples updated. |
+| R4-N1 | Nit | `docs/tool-contract.md`, examples, `docs/compatibility.md`, `CHANGELOG.md`, README | Extraction error code and sanitized-message contract needed docs, examples, migration and changelog updates | fixed: added `error_code` fields/enums to docs/examples, stated engine blocked/malformed recognition and sanitized extraction errors, updated migration guidance and changelog. |
+| R4-N2 | Nit | `docs/adrs/` | Changed extraction-error decision from accepted ADR-0003 | fixed: created ADR-0004 superseding ADR-0003 without editing accepted ADR-0003; updated ADR index and decision log. |
+
+## 2026-12-18 · ADR review (post-close)
+ADRs in force reviewed: ADR-0001, ADR-0002, ADR-0003. Created ADR-0004
+(`docs/adrs/0004-structured-search-failure-and-extraction-errors.md`) superseding ADR-0003 to record
+scraping response recognition and stable sanitized extraction error codes/messages.

@@ -328,7 +328,10 @@ async def test_search_and_extract_marks_blocked_urls_as_errors(guard):
     good, blocked = response["results"]
     assert good["fetch_status"] == "success" and "Readable python content" in good["full_content"]
     assert good["word_count"] > 0
-    assert blocked["fetch_status"] == "error" and "not a public address" in blocked["error"]
+    assert blocked["fetch_status"] == "error"
+    assert blocked["error_code"] == "url_not_allowed"
+    assert blocked["error"] == "URL is not allowed by the safety policy"
+    assert "not a public address" not in str(blocked)
     assert blocked["full_content"] == ""
 
 
@@ -342,6 +345,7 @@ async def test_include_content_false_reports_not_requested_extraction(guard):
     assert item["full_content"] == ""
     assert item["content_preview"] == ""
     assert item["word_count"] == 0
+    assert item["error_code"] is None
     assert item["error"] is None
 
 
@@ -361,6 +365,8 @@ async def test_empty_extraction_is_reported_as_empty(guard):
     assert item["full_content"] == ""
     assert item["content_preview"] == ""
     assert item["word_count"] == 0
+    assert item["error_code"] is None
+    assert item["error"] is None
 
 
 async def test_extraction_logs_redact_exception_message(guard, caplog):
@@ -641,7 +647,8 @@ async def test_broken_extraction_exception_str_still_keeps_search_successful(gua
     response = await service.search_and_extract("python", SearchFilters())
     item = response["results"][0]
     assert item["fetch_status"] == "error"
-    assert item["error"] == "BrokenStrError"
+    assert item["error_code"] == "extraction_failed"
+    assert item["error"] == "Could not extract page content"
 
 
 async def test_unsupported_engine_first_keeps_fusion_ranking_and_provenance(guard):
@@ -668,3 +675,19 @@ async def test_unsupported_engine_first_keeps_fusion_ranking_and_provenance(guar
         "status": "unsupported",
         "result_count": 0,
     }
+
+
+async def test_blocked_scraping_engine_response_is_error_not_empty(guard):
+    from features.web_search.models import SearchEngineBlockedError
+
+    blocked = FakeEngine("blocked", error=SearchEngineBlockedError("blocked page"))
+    good = FakeEngine("good", [result("kept")])
+    summaries = await make_service(guard, [blocked, good]).search_summaries("q", SearchFilters())
+    assert summaries["status"] == "partial"
+    assert [r["title"] for r in summaries["results"]] == ["kept"]
+    assert summaries["engine_outcomes"][0]["status"] == "error"
+
+    alone = FakeEngine("blocked", error=SearchEngineBlockedError("blocked page"))
+    with pytest.raises(SearchExecutionError) as exc_info:
+        await make_service(guard, [alone]).search_summaries("q", SearchFilters())
+    assert exc_info.value.reason == "all_engines_failed"

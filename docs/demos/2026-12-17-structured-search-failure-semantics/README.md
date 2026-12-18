@@ -27,8 +27,10 @@ queries (`q`, `empty`, `partial`, `fail`, `extract_empty`, `blocked`, `malformed
 - no applicable source: `isError=True`, `code=search_failed`, `reason=no_applicable_engine`,
   message `Search failed: no search engine supports the requested source`.
 - extraction skipped/success/empty/error: `isError=False`, `status=success`, item `fetch_status`
-  `not_requested`, `success`, `empty`, `error` respectively; failed extraction keeps the result and
-  no raw exception text appears at the tool level.
+  `not_requested`, `success`, `empty`, `error` respectively; failed extraction keeps the result,
+  exposes a stable `error_code` with a fixed sanitized `error` message (e.g.
+  `url_not_allowed`/`URL is not allowed by the safety policy`), and no raw exception text appears at
+  the tool level or in provider logs.
 - malformed row (invalid `published_date` type): `isError=True`,
   `code=internal_error`, message `Tool 'full_web_search' failed with an internal error` — distinct
   from `search_failed` and with no validation detail echoed.
@@ -38,7 +40,7 @@ queries (`q`, `empty`, `partial`, `fail`, `extract_empty`, `blocked`, `malformed
 - All provider log lines contained only names/codes/exception class names (e.g.
   `Search engine Flaky failed: RuntimeError`) — no exception messages or secrets.
 
-Automated verification at the same commit: `uv run pytest -q` → **308 passed, 2 skipped, 4 deselected**
+Automated verification at the same commit: `uv run pytest -q` → **323 passed, 2 skipped, 4 deselected**
 (including protocol compliance over stdio and Streamable HTTP in eager/dynamic modes, the startup
 failure cleanup test, and real-service tests for all engine/fallback/extraction states);
 `ruff check`, `ruff format --check`, `mypy`, and `sync_agents.py --check` pass.

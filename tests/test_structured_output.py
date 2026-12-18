@@ -66,6 +66,7 @@ class FullService:
                     "engines": ["BraveAPI", "DDGS"],
                     "published_date": "2 days ago",
                     "fetch_status": "success",
+                    "error_code": None,
                     "error": None,
                 },
                 {
@@ -74,7 +75,8 @@ class FullService:
                     "url": "https://b.example",
                     "description": "B",
                     "fetch_status": "error",
-                    "error": "timeout",
+                    "error_code": "timeout",
+                    "error": "Content extraction timed out",
                 },
             ],
         }
@@ -89,7 +91,7 @@ async def test_full_search_advertises_schema_and_validates():
     assert not result.is_error
     schemas.SearchResponse.model_validate(result.structured_content)
     assert "Engines: BraveAPI, DDGS" in result.content[0].text
-    assert "**Content Extraction Failed:** timeout" in result.content[0].text
+    assert "**Content Extraction Failed:** Content extraction timed out" in result.content[0].text
 
 
 async def test_full_search_requires_engine_outcomes_and_status():
@@ -118,6 +120,7 @@ async def test_schema_rejects_undocumented_statuses():
                 "content_preview": None,
                 "word_count": 0,
                 "fetch_status": "not_requested",
+                "error_code": None,
                 "error": None,
             }
         ],
@@ -155,6 +158,7 @@ async def test_extraction_state_consistency_is_enforced():
         "content_preview": None,
         "word_count": 0,
         "fetch_status": "not_requested",
+        "error_code": None,
         "error": None,
     }
     base = {
@@ -165,10 +169,53 @@ async def test_extraction_state_consistency_is_enforced():
         "engine_outcomes": OUTCOMES_OK,
     }
     schemas.SearchResponse.model_validate(base)
+    error_row = {
+        **row,
+        "fetch_status": "error",
+        "error_code": "timeout",
+        "error": "Content extraction timed out",
+    }
+    schemas.SearchResponse.model_validate({**base, "results": [error_row]})
     invalid_rows = [
         {**row, "fetch_status": "success"},
         {**row, "fetch_status": "error"},
-        {**row, "fetch_status": "success", "full_content": "x", "word_count": 1},
+        {
+            **row,
+            "fetch_status": "error",
+            "full_content": "x",
+            "error_code": "timeout",
+            "error": "Content extraction timed out",
+        },
+        {
+            **row,
+            "fetch_status": "error",
+            "word_count": 1,
+            "error_code": "timeout",
+            "error": "Content extraction timed out",
+        },
+        {**row, "fetch_status": "error", "error_code": "timeout", "error": "raw secret detail"},
+        {**row, "fetch_status": "error", "error_code": "timeout", "error": "   "},
+        {**row, "fetch_status": "error", "error": "Content extraction timed out"},
+        {
+            **row,
+            "fetch_status": "error",
+            "error_code": "bogus",
+            "error": "Content extraction timed out",
+        },
+        {
+            **row,
+            "fetch_status": "success",
+            "full_content": "x",
+            "word_count": 1,
+        },
+        {
+            **row,
+            "fetch_status": "success",
+            "full_content": "x",
+            "content_preview": "x",
+            "word_count": 1,
+            "error_code": "timeout",
+        },
         {
             **row,
             "fetch_status": "success",
@@ -184,15 +231,14 @@ async def test_extraction_state_consistency_is_enforced():
             "word_count": 1,
             "error": "boom",
         },
-        {**row, "fetch_status": "error", "full_content": "x", "error": "boom"},
-        {**row, "fetch_status": "error", "word_count": 1, "error": "boom"},
-        {**row, "fetch_status": "error", "error": "   "},
         {**row, "fetch_status": "empty", "full_content": "x"},
         {**row, "fetch_status": "empty", "word_count": 1},
         {**row, "fetch_status": "empty", "error": "boom"},
+        {**row, "fetch_status": "empty", "error_code": "timeout"},
         {**row, "full_content": "x"},
         {**row, "word_count": 1},
         {**row, "error": "boom"},
+        {**row, "error_code": "timeout"},
     ]
     for broken in invalid_rows:
         with pytest.raises(ValidationError):
@@ -210,7 +256,8 @@ async def test_full_search_result_carries_explicit_metadata():
     assert broken["engines"] == [] and broken["published_date"] is None
     assert broken["full_content"] is None and broken["fetch_status"] == "error"
     assert ok["retrieved_at"] == broken["retrieved_at"]
-    assert broken["error"] == "timeout"
+    assert broken["error_code"] == "timeout"
+    assert broken["error"] == "Content extraction timed out"
 
 
 async def test_search_is_not_an_error_when_one_result_failed():
@@ -639,7 +686,9 @@ async def test_real_service_extraction_states_and_preserved_error(caplog):
     assert by_url["https://example.com/empty"]["fetch_status"] == "empty"
     assert by_url["https://example.com/empty"]["full_content"] is None
     assert by_url["https://example.com/fail"]["fetch_status"] == "error"
-    assert by_url["https://example.com/fail"]["error"] == "extractor secret detail"
+    assert by_url["https://example.com/fail"]["error_code"] == "extraction_failed"
+    assert by_url["https://example.com/fail"]["error"] == "Could not extract page content"
+    assert "extractor secret detail" not in str(result.structured_content)
     assert "extractor secret detail" not in caplog.text
     assert "RuntimeError" in caplog.text
 
@@ -724,7 +773,7 @@ class NullMetaService:
         }
 
 
-async def test_whitespace_only_extraction_error_falls_back_to_class_name():
+async def test_broken_extraction_exception_str_is_sanitized():
     class WhitespaceExtractor:
         async def extract(self, url, max_length=None):
             raise RuntimeError("   ")
@@ -745,7 +794,8 @@ async def test_whitespace_only_extraction_error_falls_back_to_class_name():
     schemas.SearchResponse.model_validate(result.structured_content)
     item = result.structured_content["results"][0]
     assert item["fetch_status"] == "error"
-    assert item["error"] == "RuntimeError"
+    assert item["error_code"] == "extraction_failed"
+    assert item["error"] == "Could not extract page content"
     assert item["full_content"] is None
     assert item["content_preview"] is None
 
@@ -775,6 +825,7 @@ async def test_builder_defaults_missing_fetch_status_to_not_requested():
     assert item.full_content is None
     assert item.content_preview is None
     assert item.word_count == 0
+    assert item.error_code is None
     assert item.error is None
 
 
@@ -784,12 +835,23 @@ def test_advertised_schema_requires_fields_and_rejects_unknown_enums():
     assert {"status", "engine_outcomes", "results", "total_results", "query"} <= required
     item_required = set(schema["$defs"]["SearchResultItem"]["required"])
     assert "fetch_status" in item_required
+    assert "error_code" in item_required
     assert set(schema["properties"]["status"]["enum"]) == {"success", "partial", "empty"}
     assert set(schema["$defs"]["SearchResultItem"]["properties"]["fetch_status"]["enum"]) == {
         "not_requested",
         "success",
         "empty",
         "error",
+    }
+    error_code_schema = schema["$defs"]["SearchResultItem"]["properties"]["error_code"]
+    error_code_enum = next(
+        option["enum"] for option in error_code_schema["anyOf"] if "enum" in option
+    )
+    assert set(error_code_enum) == {
+        "url_not_allowed",
+        "fetch_failed",
+        "timeout",
+        "extraction_failed",
     }
     base = {
         "query": "q",

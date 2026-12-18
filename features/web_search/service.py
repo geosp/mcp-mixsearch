@@ -24,10 +24,11 @@ from .engines import (
     DuckDuckGoHtmlEngine,
     SearchEngine,
 )
-from .extraction import ContentExtractor
+from .extraction import ContentExtractor, classify_extraction_error
 from .filters import SOURCES, SearchFilters
 from .fusion import fuse_results
 from .models import (
+    EXTRACTION_ERROR_MESSAGES,
     EngineOutcome,
     EngineRole,
     EngineStatus,
@@ -312,19 +313,19 @@ class WebSearchService:
                         result.content_preview = ""
                         result.word_count = 0
                         result.fetch_status = "empty"
+                    result.error_code = None
                     result.error = None
                 except Exception as exc:
                     result.full_content = ""
                     result.content_preview = ""
                     result.word_count = 0
                     result.fetch_status = "error"
-                    try:
-                        message = str(exc).strip()
-                    except Exception:
-                        message = ""
-                    result.error = message or type(exc).__name__
+                    code = classify_extraction_error(exc)
+                    result.error_code = code
+                    result.error = EXTRACTION_ERROR_MESSAGES[code]
                     logger.warning(
-                        "Content extraction failed: exception=%s",
+                        "Content extraction failed: code=%s exceptions=%s",
+                        code,
                         exception_class_chain(exc),
                     )
 
