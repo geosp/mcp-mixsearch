@@ -351,15 +351,15 @@ async def _call_single_page(
         )
     except Exception as exc:
         extraction_code = getattr(exc, "error_code", None)
-        if isinstance(extraction_code, str):
+        if isinstance(extraction_code, str) and extraction_code in EXTRACTION_ERROR_MESSAGES:
             provider_code = (
                 "extraction_blocked" if extraction_code == "blocked" else extraction_code
             )
-            message = EXTRACTION_ERROR_MESSAGES.get(cast(Any, extraction_code), str(exc))
-            details = {
-                "request_id": request_id,
-                "upstream_status": getattr(exc, "upstream_status", None),
-            }
+            message = EXTRACTION_ERROR_MESSAGES[cast(Any, extraction_code)]
+            error_details: Dict[str, Any] = {"request_id": request_id}
+            upstream_status = getattr(exc, "upstream_status", None)
+            if upstream_status is not None:
+                error_details["upstream_status"] = upstream_status
             logger.warning(
                 "MCP tool %r failed: code=%s request_id=%s",
                 "get_single_web_page_content",
@@ -369,8 +369,8 @@ async def _call_single_page(
             return error_envelope(
                 provider_code,
                 message,
-                details,
-                text=_provider_error_text(provider_code, message, details),
+                error_details,
+                text=_provider_error_text(provider_code, message, error_details),
             )
         _log_failure("get_single_web_page_content", "internal_error", exc, request_id)
         return _internal_error("get_single_web_page_content", request_id)

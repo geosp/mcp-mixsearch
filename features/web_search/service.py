@@ -715,7 +715,7 @@ class WebSearchService:
                     with result_index_scope(index):
                         content = await self.extractor.extract(result.url, max_length)
                     result.full_content = content
-                    if content:
+                    if content.strip():
                         result.content_preview = (
                             content[:PREVIEW_CHARS] + "..."
                             if len(content) > PREVIEW_CHARS

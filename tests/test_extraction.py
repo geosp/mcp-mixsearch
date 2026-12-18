@@ -224,20 +224,18 @@ async def test_invalid_json_and_binary_media_types_fail(guard, content_type, bod
     assert browser.pages_opened == 0
 
 
-async def test_missing_content_type_uses_html_sniff_or_fails(guard):
+async def test_missing_or_unparseable_content_type_uses_html_sniff_or_fails(guard):
     browser = FakeBrowser()
-    async with mock_client(
-        lambda request: httpx.Response(
-            200,
-            headers={"content-type": "text/html"},
-            text="<html><body><p>Hello world</p></body></html>",
-        ),
-        guard,
-    ) as client:
-        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
-            "https://example.com/html"
-        )
-    assert "Hello" in content
+    html = b"<html><body><p>Hello world</p></body></html>"
+    for headers in ({}, {"content-type": "garbage/"}):
+        async with mock_client(
+            lambda request, headers=headers: httpx.Response(200, content=html, headers=headers),
+            guard,
+        ) as client:
+            content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+                "https://example.com/html"
+            )
+        assert "Hello" in content
     assert browser.pages_opened == 0
 
     browser = FakeBrowser()
@@ -250,6 +248,34 @@ async def test_missing_content_type_uses_html_sniff_or_fails(guard):
                 "https://example.com/bin"
             )
     assert exc_info.value.error_code == "extraction_failed"
+    assert browser.pages_opened == 0
+
+
+async def test_browser_empty_result_stays_empty(guard):
+    browser = FakeBrowser(FakePage(html="<html><body></body></html>", evaluate_result=""))
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=SHELL),
+        guard,
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/shell"
+        )
+    assert content == ""
+    assert browser.pages_opened == 1
+
+
+async def test_article_with_noscript_is_not_replaced_by_browser(guard):
+    body = f"<html><body><noscript>Analytics please</noscript><article><p>{ARTICLE}</p></article></body></html>"
+    from .conftest import FakeResponse
+
+    browser = FakeBrowser(FakePage(html=ARTICLE_HTML, response=FakeResponse(403)))
+    async with mock_client(
+        lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=body), guard
+    ) as client:
+        content = await ContentExtractor(client, browser, guard, lambda: "agent").extract(
+            "https://example.com/article"
+        )
+    assert "robot uprising" in content
     assert browser.pages_opened == 0
 
 

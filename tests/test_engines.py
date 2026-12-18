@@ -423,3 +423,8 @@ async def test_ddgs_no_results_exception_returns_empty():
 
     engine = DdgsEngine(ddgs_factory=lambda: NoResultsDDGS())
     assert await engine.search("q", SearchFilters()) == []
+
+
+def test_no_results_page_mentioning_captcha_is_empty_not_blocked():
+    page = "<html><body>No results found for captcha</body></html>"
+    assert parse_ddg_html(page, 5) == []

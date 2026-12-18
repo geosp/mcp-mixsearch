@@ -37,9 +37,17 @@ class BrowserManager:
 
     async def _get_browser(self) -> Browser:
         async with self._lock:
-            if self._browser is None or not self._browser.is_connected():
-                if self._playwright is None:
-                    self._playwright = await async_playwright().start()
+            if self._browser is not None and not self._browser.is_connected():
+                self._browser = None
+                if self._playwright is not None:
+                    try:
+                        await self._playwright.stop()
+                    except Exception:
+                        pass
+                    self._playwright = None
+            if self._playwright is None:
+                self._playwright = await async_playwright().start()
+            if self._browser is None:
                 logger.info("Launching headless Firefox")
                 self._browser = await self._playwright.firefox.launch(headless=True)
             return self._browser

@@ -11,7 +11,6 @@ BLOCKED_PAGE_PHRASES = (
     "bot detection",
     "access denied",
     "complete the captcha",
-    "captcha",
     "enable javascript and cookies",
     "just a moment...",
     "attention required!",
@@ -76,6 +75,4 @@ def html_looks_blocked(html: str) -> bool:
 def html_looks_like_shell(html: str) -> bool:
     """Whether HTML looks like a client-rendered shell that still needs the browser."""
     soup = BeautifulSoup(html or "", "lxml")
-    if soup.select("#root, #app, [data-reactroot], [id='root'], [id='app']"):
-        return True
-    return soup.find("noscript") is not None
+    return bool(soup.select("#root, #app, [data-reactroot], [id='root'], [id='app']"))

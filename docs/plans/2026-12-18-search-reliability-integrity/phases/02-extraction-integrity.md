@@ -1,12 +1,12 @@
 ---
 phase: 2
 title: Extraction integrity and content-type routing
-status: in-progress
+status: impl-reviewed
 branch: feat/30-search-reliability-integrity
 base: 3f878446b39c138eb2aeddc153738d2b3cd60f21
 delivers: [R5, R6, R7]
 design_review: { status: passed, rounds: 2, last: 2026-12-18 }
-impl_review: { status: none, rounds: 0, last: null }
+impl_review: { status: passed, rounds: 1, last: 2026-12-18 }
 approved: 2026-12-18
 ---
 
