@@ -1,6 +1,6 @@
 # Tool output contract
 
-Version **3.0.0** (Service Kit `v0.4.1`). Every web-search tool advertises a typed `outputSchema` and
+Version **4.0.0** (Service Kit `v0.4.1`). Every web-search tool advertises a typed `outputSchema` and
 returns native `structuredContent`, alongside the human-readable Markdown in `content[0].text`
 (unchanged for successful searches). Programmatic clients branch on `isError`, read a
 machine-readable error code, and validate success payloads against the advertised schema without
@@ -29,6 +29,8 @@ Both search tools (`full_web_search` and `get_web_search_summaries`) return thes
 | `total_results` | integer | Always equals `len(results)` |
 | `status` | `"success" \| "partial" \| "empty"` | See the status table below |
 | `engine_outcomes` | array of outcome | Ordered primary outcomes, then any attempted fallback |
+| `fallback` | object | Required decision `{engine, status, reason}` (`not_configured`, `not_eligible`, `not_needed`, `attempted`) |
+| `request_id` | string | Opaque per-call identifier also present in provider error details and logs |
 
 `status` values:
 
@@ -49,18 +51,49 @@ successful empty response. Unsupported engines are never counted as a successful
 | `engine` | string | Engine label, e.g. `DDGS`, `BraveAPI`, `Brave` |
 | `role` | `"primary" \| "fallback"` | Config primaries first; fallback appended only when attempted |
 | `status` | `"success" \| "empty" \| "error" \| "timeout" \| "unsupported"` | Engine attempt outcome; `timeout` means the provider per-engine time limit expired (see below) |
-| `result_count` | integer ≥ 0 | Raw engine results for `success`; `0` for every other status |
+| `result_count` | integer ≥ 0 | Accepted resolved results for `success`; `0` for every other status |
+| `error_code` | enum or null | Stable engine failure code (`timeout`, `rate_limited`, `blocked`, `unexpected_response`, `http_error`, `network_error`, `execution_failed`, `invalid_result`); null for success/empty/unsupported |
+| `retryable` | boolean | True only for retryable non-timeout engine failures; false for all other outcomes |
+| `upstream_status` | integer or null | Upstream HTTP status when an engine response supplied one |
 
 Every configured primary appears once in configured order, including `unsupported` engines (which are
 not called). The fallback (the Brave browser engine) is attempted only for a `web` source when fused
-results are below `limit`; its outcome appears only when it was attempted. A primary or fallback that
-returns only unusable rows (missing/blank URLs) can report `success` with `result_count > 0` while
-fusion drops those rows and the response status is `empty`. Engine outcomes carry no exception text.
+results are below `limit`; its outcome appears only when it was attempted. `fallback` is always present:
+`not_configured/no_fallback_engine` when no fallback is configured, `not_eligible/source_not_web` for
+non-web sources, `not_eligible/fallback_unsupported_source` for custom fallbacks without web support,
+`not_needed/results_at_limit` when fused results meet the limit, or `attempted/results_below_limit`
+with the fallback outcome appended. Engine rows with missing/invalid URLs or structurally merged
+metadata are rejected before fusion: accepted rows determine `result_count`, an engine whose rows are
+all rejected reports `error`/`invalid_result` with `result_count: 0`, and resolution timeout with no
+accepted rows reports `error`/`timeout`. Engine outcomes carry no exception text or raw URLs.
 
 Scraping engines distinguish genuine no-match pages from anti-bot/challenge, malformed or
 unrecognized upstream responses: a recognized no-results page returns an `empty` outcome, while a
 blocked or unrecognized page is raised as an engine error and recorded as `error` (it is never
 treated as a legitimate empty search). The provider logs only the exception class name.
+
+Fallback decision `status`/`reason` pairs:
+
+| Status | Reason | Meaning |
+| --- | --- | --- |
+| `not_configured` | `no_fallback_engine` | No fallback engine configured (`engine: null`) |
+| `not_eligible` | `source_not_web` | Requested source is not `web` |
+| `not_eligible` | `fallback_unsupported_source` | Configured fallback does not support `web` (custom configs) |
+| `not_needed` | `results_at_limit` | Fused results already meet `limit` |
+| `attempted` | `results_below_limit` | Fallback was attempted and appended to `engine_outcomes` |
+
+Engine error code semantics:
+
+| `error_code` | When | `retryable` |
+| --- | --- | --- |
+| `timeout` | Provider deadline expired or engine-raised timeout (status `timeout` only for provider deadline) | false |
+| `rate_limited` | HTTP 429 or provider throttle/challenge (e.g. DDG HTML 202) | true |
+| `blocked` | Anti-bot/challenge page or HTTP 401/403 | false |
+| `unexpected_response` | Unrecognized/malformed results page | false |
+| `http_error` | Other HTTP 4xx/5xx (`Retry-After` honored for retryable 5xx/408) | true for 5xx/408, else false |
+| `network_error` | Transport failure without a response status | true |
+| `execution_failed` | Unclassified engine/provider execution failure | true (non-timeout only) |
+| `invalid_result` | All returned rows rejected as malformed/unsafe/unlisted | false |
 
 In the shipped engine set DDGS supports all four sources and unknown sources fall back to `web`,
 so `no_applicable_engine` arises only when a custom engine configuration exposes no engine for the
@@ -95,8 +128,11 @@ validation enforces the matching field combination before the response is return
 | `empty` | extraction completed with no usable text | both null | 0 | null | null |
 | `error` | extraction raised | both null | 0 | one of the four stable codes | fixed sanitized message for the code |
 
-A result whose extraction failed still appears and the search call remains a success (partial
-extraction failure is not a tool failure). `error_code` and `error` are a fixed pair:
+Search Markdown keeps per-result lines unchanged and appends a diagnostics footer after the results:
+`Status: ...`, `Engine outcomes:` lines with status/code/upstream/retryable, `Fallback: ...` and
+`Request ID: ...`; provider error text includes `Error code`, safe message, `Request ID` and for
+`search_failed` the reason, outcomes and fallback. A result whose extraction failed still appears and
+the search call remains a success (partial extraction failure is not a tool failure). `error_code` and `error` are a fixed pair:
 `url_not_allowed` -> `"URL is not allowed by the safety policy"`, `fetch_failed` -> `"Could not fetch
 page content"`, `timeout` -> `"Content extraction timed out"`, and `extraction_failed` -> `"Could not
 extract page content"`. Raw exception messages, tracebacks, upstream bodies and secrets are never
@@ -151,21 +187,36 @@ Success example:
       "engine": "BraveAPI",
       "role": "primary",
       "status": "success",
-      "result_count": 1
+      "result_count": 1,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     },
     {
       "engine": "DDGS",
       "role": "primary",
       "status": "success",
-      "result_count": 2
+      "result_count": 2,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     },
     {
       "engine": "DuckDuckGo",
       "role": "primary",
       "status": "success",
-      "result_count": 1
+      "result_count": 1,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     }
-  ]
+  ],
+  "request_id": "req-example",
+  "fallback": {
+    "engine": "Brave",
+    "status": "not_needed",
+    "reason": "results_at_limit"
+  }
 }
 ```
 
@@ -200,27 +251,45 @@ Partial-success example (one engine failed, one succeeded; results are still usa
       "engine": "BraveAPI",
       "role": "primary",
       "status": "timeout",
-      "result_count": 0
+      "result_count": 0,
+      "error_code": "timeout",
+      "retryable": false,
+      "upstream_status": null
     },
     {
       "engine": "DDGS",
       "role": "primary",
       "status": "success",
-      "result_count": 1
+      "result_count": 1,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     },
     {
       "engine": "DuckDuckGo",
       "role": "primary",
       "status": "success",
-      "result_count": 1
+      "result_count": 1,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     },
     {
       "engine": "Brave",
       "role": "fallback",
       "status": "error",
-      "result_count": 0
+      "result_count": 0,
+      "error_code": "execution_failed",
+      "retryable": true,
+      "upstream_status": null
     }
-  ]
+  ],
+  "request_id": "req-example",
+  "fallback": {
+    "engine": "Brave",
+    "status": "not_needed",
+    "reason": "results_at_limit"
+  }
 }
 ```
 
@@ -237,27 +306,45 @@ Legitimate empty example (`status="empty"`, not an error):
       "engine": "BraveAPI",
       "role": "primary",
       "status": "empty",
-      "result_count": 0
+      "result_count": 0,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     },
     {
       "engine": "DDGS",
       "role": "primary",
       "status": "empty",
-      "result_count": 0
+      "result_count": 0,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     },
     {
       "engine": "DuckDuckGo",
       "role": "primary",
       "status": "empty",
-      "result_count": 0
+      "result_count": 0,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     },
     {
       "engine": "Brave",
       "role": "fallback",
       "status": "empty",
-      "result_count": 0
+      "result_count": 0,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     }
-  ]
+  ],
+  "request_id": "req-example",
+  "fallback": {
+    "engine": "Brave",
+    "status": "not_needed",
+    "reason": "results_at_limit"
+  }
 }
 ```
 
@@ -291,21 +378,36 @@ semantics as above, and no content-extraction fields.
       "engine": "BraveAPI",
       "role": "primary",
       "status": "success",
-      "result_count": 1
+      "result_count": 1,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     },
     {
       "engine": "DDGS",
       "role": "primary",
       "status": "success",
-      "result_count": 1
+      "result_count": 1,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     },
     {
       "engine": "DuckDuckGo",
       "role": "primary",
       "status": "success",
-      "result_count": 1
+      "result_count": 1,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
     }
-  ]
+  ],
+  "request_id": "req-example",
+  "fallback": {
+    "engine": "Brave",
+    "status": "not_needed",
+    "reason": "results_at_limit"
+  }
 }
 ```
 
@@ -325,7 +427,8 @@ Success example:
   "url": "https://modelcontextprotocol.io",
   "content": "The Model Context Protocol (MCP) is an open standard ...",
   "word_count": 204,
-  "retrieved_at": "2026-12-17T07:00:00+00:00"
+  "retrieved_at": "2026-12-17T07:00:00+00:00",
+  "request_id": "req-example"
 }
 ```
 
@@ -369,27 +472,45 @@ names only.
           "engine": "BraveAPI",
           "role": "primary",
           "status": "error",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": "execution_failed",
+          "retryable": true,
+          "upstream_status": null
         },
         {
           "engine": "DDGS",
           "role": "primary",
           "status": "timeout",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": "timeout",
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DuckDuckGo",
           "role": "primary",
           "status": "error",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": "execution_failed",
+          "retryable": true,
+          "upstream_status": null
         },
         {
           "engine": "Brave",
           "role": "fallback",
           "status": "error",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": "execution_failed",
+          "retryable": true,
+          "upstream_status": null
         }
-      ]
+      ],
+      "request_id": "req-example",
+      "fallback": {
+        "engine": "Brave",
+        "status": "attempted",
+        "reason": "results_below_limit"
+      }
     }
   }
 }
@@ -401,7 +522,10 @@ names only.
 {
   "error": {
     "code": "url_not_allowed",
-    "message": "URL not allowed: scheme 'file' is not allowed, only http and https"
+    "message": "URL not allowed: scheme 'file' is not allowed, only http and https",
+    "details": {
+      "request_id": "req-example"
+    }
   }
 }
 ```

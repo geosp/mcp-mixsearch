@@ -1,6 +1,6 @@
 ---
 title: Search reliability, result integrity and structured diagnostics
-status: approved
+status: in-progress
 created: 2026-12-18
 updated: 2026-12-18
 risk: rigorous

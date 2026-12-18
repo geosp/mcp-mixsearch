@@ -27,7 +27,9 @@ SCRIPTS = {"eager": HERE / "protocol_stdio_eager.py", "dynamic": HERE / "protoco
 
 def _strip_clock(value: object) -> object:
     if isinstance(value, dict):
-        return {k: _strip_clock(v) for k, v in value.items() if k != "retrieved_at"}
+        return {
+            k: _strip_clock(v) for k, v in value.items() if k not in ("retrieved_at", "request_id")
+        }
     if isinstance(value, list):
         return [_strip_clock(v) for v in value]
     return value
@@ -345,18 +347,27 @@ async def test_search_failures_are_search_failed(transport: str):
                                 "role": "primary",
                                 "status": "error",
                                 "result_count": 0,
+                                "error_code": "execution_failed",
+                                "retryable": True,
+                                "upstream_status": None,
                             },
                             {
                                 "engine": "Flaky",
                                 "role": "primary",
                                 "status": "error",
                                 "result_count": 0,
+                                "error_code": "execution_failed",
+                                "retryable": True,
+                                "upstream_status": None,
                             },
                             {
                                 "engine": "Fallback",
                                 "role": "fallback",
                                 "status": "error",
                                 "result_count": 0,
+                                "error_code": "execution_failed",
+                                "retryable": True,
+                                "upstream_status": None,
                             },
                         ]
                     else:
@@ -369,12 +380,18 @@ async def test_search_failures_are_search_failed(transport: str):
                                 "role": "primary",
                                 "status": "unsupported",
                                 "result_count": 0,
+                                "error_code": None,
+                                "retryable": False,
+                                "upstream_status": None,
                             },
                             {
                                 "engine": "Flaky",
                                 "role": "primary",
                                 "status": "unsupported",
                                 "result_count": 0,
+                                "error_code": None,
+                                "retryable": False,
+                                "upstream_status": None,
                             },
                         ]
 
@@ -388,12 +405,12 @@ async def test_tool_failure_carries_branchable_error_code(transport: str):
                     c, "get_single_web_page_content", {"url": "file:///etc/passwd"}
                 )
                 assert result.is_error
-                assert result.structured_content == {
-                    "error": {
-                        "code": "url_not_allowed",
-                        "message": "URL not allowed: scheme 'file' is not allowed, only http and https",
-                    }
-                }
+                error = result.structured_content["error"]
+                assert error["code"] == "url_not_allowed"
+                assert error["message"] == (
+                    "URL not allowed: scheme 'file' is not allowed, only http and https"
+                )
+                assert "request_id" in error["details"]
                 assert "scheme 'file' is not allowed" in result.content[0].text
 
 
@@ -416,9 +433,10 @@ async def test_internal_errors_are_safe(transport: str):
                         if name == "get_single_web_page_content"
                         else f"Tool '{name}' failed with an internal error"
                     )
-                    assert result.structured_content == {
-                        "error": {"code": "internal_error", "message": expected_message}
-                    }
+                    error = result.structured_content["error"]
+                    assert error["code"] == "internal_error"
+                    assert error["message"] == expected_message
+                    assert "request_id" in error["details"]
                     text = result.content[0].text + str(result.structured_content)
                     for forbidden in (
                         "secret",

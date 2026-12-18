@@ -8,6 +8,7 @@ release pairs with this provider release and what a programmatic client must cha
 
 | Provider (`mcp-mixsearch`) | Service Kit (`mcp-service-kit`) | FastMCP | Tool output |
 | --- | --- | --- | --- |
+| 4.0.0 | `v0.4.1` | `>=4.1.3,<4.3` | typed output with engine diagnostics, fallback decision, request_id, diagnostics footer; blocking extraction blocked code (see 4.0.0 section) |
 | 3.0.0 | `v0.4.1` | `>=4.1.3,<4.3` | typed `outputSchema` + `structuredContent`; explicit search/extraction states; structured framework errors |
 | 2.0.0 (untagged `main` baseline) | `v0.4.0` | `>=4.1.3,<4.3` | typed output; dynamic discovery default |
 | 1.1.0 (latest published tag) | earlier kit | — | Markdown/text only, no typed output contract |
@@ -21,6 +22,35 @@ immutable image digest), not a floating kit ref.
 output and is not a 2.0.0 rollback target. Merging to `main` moves the floating `:main`/`:latest`
 images (published on every push to `main`) to 3.0.0 before the `v3.0.0` tag exists; pin an immutable
 sha/digest if you need to stay on 2.0.0.
+
+## What changed in 4.0.0 (breaking from 3.0.0)
+
+1. **Engine outcomes gain safe diagnostics.** `engine_outcomes` items now require `error_code`,
+   `retryable` and `upstream_status`; `result_count` counts accepted/resolved rows. A row rejected as
+   malformed/unsafe/unlisted produces `error`/`invalid_result`; resolution timeout with no accepted rows
+   produces `error`/`timeout`; resolution timeout preserves accepted rows. Engine error codes are
+   `timeout`, `rate_limited`, `blocked`, `unexpected_response`, `http_error`, `network_error`,
+   `execution_failed`, `invalid_result`.
+2. **Fallback decisions and request IDs are required.** Both search responses require `fallback`
+   (`{engine, status, reason}`, statuses `not_configured|not_eligible|not_needed|attempted`) and
+   `request_id`; `PageContent` requires `request_id`. Provider error envelopes include
+   `details.request_id`; `search_failed` details add `details.fallback`.
+3. **Search Markdown gains a diagnostics footer** (`Status`, `Engine outcomes`, `Fallback`,
+   `Request ID`) while per-result lines are unchanged; provider error text includes the error code,
+   safe message, request ID and (for search failures) reason/outcomes/fallback. Text-only hosts now
+   receive the same safe diagnostics as structured clients.
+4. **Retries and URL integrity changed.** Retryable non-timeout engine failures retry at most twice
+   with capped backoff and `Retry-After` clipped to the engine deadline (timeouts never retry); only
+   allowlisted relative provider redirects are resolved through bounded guarded hops and malformed
+   DDGS rows are rejected. Unsupported/unresolvable rows are never advertised.
+5. **Dates remain engine-sourced:** `published_date` is null unless an engine supplied an explicit date
+   (including DDGS video `published`); snippet dates are never guessed.
+6. **Extraction contract changes:** see the final 4.0.0 section for `blocked`, single-page provider
+   codes and content-type routing added by this plan.
+7. **Migration.** Regenerate client models from the advertised 4.0.0 `outputSchema`; strict
+   `additionalProperties: false` 3.0.0 models reject the new required fields. Branch on
+   `error_code`/`retryable`/`fallback`/`request_id` as documented in `tool-contract.md`. Version is
+   bumped to **4.0.0** (Service Kit remains `v0.4.1`); ADR-0005 supersedes ADR-0004 at plan close.
 
 ## What changed in 3.0.0 (breaking from 2.0.0)
 

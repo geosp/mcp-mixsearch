@@ -26,8 +26,22 @@ class FakeService:
             "total_results": 1,
             "status": "success",
             "engine_outcomes": [
-                {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+                {
+                    "engine": "DDGS",
+                    "role": "primary",
+                    "status": "success",
+                    "result_count": 1,
+                    "error_code": None,
+                    "retryable": False,
+                    "upstream_status": None,
+                }
             ],
+            "fallback": {
+                "engine": None,
+                "status": "not_configured",
+                "reason": "no_fallback_engine",
+            },
+            "request_id": "fake-request-id",
             "results": [
                 {
                     "title": "T",
@@ -52,8 +66,22 @@ class FakeService:
             "total_results": 1,
             "status": "success",
             "engine_outcomes": [
-                {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+                {
+                    "engine": "DDGS",
+                    "role": "primary",
+                    "status": "success",
+                    "result_count": 1,
+                    "error_code": None,
+                    "retryable": False,
+                    "upstream_status": None,
+                }
             ],
+            "fallback": {
+                "engine": None,
+                "status": "not_configured",
+                "reason": "no_fallback_engine",
+            },
+            "request_id": "fake-request-id",
             "results": [
                 {
                     "title": "S",
@@ -206,11 +234,22 @@ async def test_proxied_call_equals_direct_call():
             "call_tool", {"name": "full_web_search", "arguments": {"query": "q", "limit": 5}}
         )
     assert not proxied.is_error and not direct.is_error
-    assert [b.text for b in proxied.content] == [b.text for b in direct.content]
+    import re
+
+    def strip_request_id_text(text: str) -> str:
+        return re.sub(r"Request ID: [0-9a-f]+\n?", "", text)
+
+    assert [strip_request_id_text(b.text) for b in proxied.content] == [
+        strip_request_id_text(b.text) for b in direct.content
+    ]
 
     def without_clock(value: object) -> object:
         if isinstance(value, dict):
-            return {k: without_clock(v) for k, v in value.items() if k != "retrieved_at"}
+            return {
+                k: without_clock(v)
+                for k, v in value.items()
+                if k not in ("retrieved_at", "request_id")
+            }
         if isinstance(value, list):
             return [without_clock(v) for v in value]
         return value
@@ -230,7 +269,14 @@ async def test_direct_call_by_name_in_dynamic_matches_proxied():
             "call_tool", {"name": "full_web_search", "arguments": {"query": "q", "limit": 5}}
         )
     assert not direct.is_error and not proxied.is_error
-    assert [b.text for b in direct.content] == [b.text for b in proxied.content]
+    import re
+
+    def strip_request_id_text(text: str) -> str:
+        return re.sub(r"Request ID: [0-9a-f]+\n?", "", text)
+
+    assert [strip_request_id_text(b.text) for b in direct.content] == [
+        strip_request_id_text(b.text) for b in proxied.content
+    ]
     assert "result" not in direct.structured_content
     schemas.SearchResponse.model_validate(direct.structured_content)
 

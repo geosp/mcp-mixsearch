@@ -17,12 +17,22 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 from bs4 import BeautifulSoup
 from ddgs import DDGS
+from ddgs.exceptions import (
+    DDGSException,
+    RatelimitException,
+)
+from ddgs.exceptions import (
+    TimeoutException as DdgsTimeoutException,
+)
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from .browser import BrowserManager
 from .filters import SearchFilters
 from .models import (
     SearchEngineBlockedError,
+    SearchEngineExecutionError,
+    SearchEngineRateLimitError,
+    SearchEngineTimeoutError,
     SearchEngineUnexpectedResponseError,
     SearchResult,
     utc_now_iso,
@@ -157,7 +167,10 @@ def convert_ddgs_result(item: Dict[str, Any], method: str) -> SearchResult:
         return SearchResult(title=title, url=item.get("url", ""), description=description)
     if method == "videos":
         return SearchResult(
-            title=title, url=item.get("content", ""), description=item.get("description", "")
+            title=title,
+            url=item.get("content", ""),
+            description=item.get("description", ""),
+            published_date=item.get("published") or None,
         )
     return SearchResult(title=title, url=item.get("href", ""), description=item.get("body", ""))
 
@@ -185,7 +198,16 @@ class DdgsEngine:
         def run() -> List[Dict[str, Any]]:
             return list(getattr(self._ddgs_factory(), method)(query, **kwargs))
 
-        raw_results = await asyncio.to_thread(run)
+        try:
+            raw_results = await asyncio.to_thread(run)
+        except DdgsTimeoutException as exc:
+            raise SearchEngineTimeoutError("ddgs request timed out") from exc
+        except RatelimitException as exc:
+            raise SearchEngineRateLimitError("ddgs rate limited") from exc
+        except DDGSException as exc:
+            if str(exc).strip() == "No results found.":
+                return []
+            raise SearchEngineExecutionError("ddgs execution failed") from exc
         return [convert_ddgs_result(item, method) for item in raw_results]
 
 
@@ -347,8 +369,13 @@ class DuckDuckGoHtmlEngine:
             headers={"User-Agent": self._user_agent()},
         )
         response.raise_for_status()
+        if response.status_code == 202:
+            raise SearchEngineRateLimitError(
+                "search engine returned a throttled response", upstream_status=202
+            )
         if response.status_code != 200:
             raise SearchEngineUnexpectedResponseError(
-                "search engine returned an unexpected HTTP status"
+                "search engine returned an unexpected HTTP status",
+                upstream_status=response.status_code,
             )
         return parse_ddg_html(response.text, filters.limit)

@@ -17,6 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from config import AppConfig
+from features.web_search.observability import configure_third_party_logging
 from features.web_search.service import WebSearchService
 from features.web_search.tool import register_tool
 
@@ -30,6 +31,7 @@ class MixSearchService(BaseService):
     """Main service for MCP MixSearch"""
 
     def __init__(self, config: AppConfig):
+        configure_third_party_logging()
         self.web_search_service = WebSearchService(config.web_search)
 
     def get_service_name(self) -> str:

@@ -1,5 +1,7 @@
 import httpx
 import pytest
+from ddgs.exceptions import DDGSException, RatelimitException
+from ddgs.exceptions import TimeoutException as DdgsTimeoutException
 
 from features.web_search.engines import (
     BraveApiEngine,
@@ -14,6 +16,9 @@ from features.web_search.engines import (
 from features.web_search.filters import SearchFilters
 from features.web_search.models import (
     SearchEngineBlockedError,
+    SearchEngineExecutionError,
+    SearchEngineRateLimitError,
+    SearchEngineTimeoutError,
     SearchEngineUnexpectedResponseError,
 )
 
@@ -324,8 +329,9 @@ async def test_duckduckgo_html_non_200_success_status_raises(guard):
         return httpx.Response(202, text=DDG_HTML)
 
     async with mock_client(handler, guard) as client:
-        with pytest.raises(SearchEngineUnexpectedResponseError):
+        with pytest.raises(SearchEngineRateLimitError) as exc_info:
             await DuckDuckGoHtmlEngine(client, lambda: "ua").search("q", SearchFilters())
+    assert exc_info.value.upstream_status == 202
 
 
 async def test_brave_browser_genuine_no_results_returns_empty():
@@ -382,3 +388,38 @@ async def test_duckduckgo_html_blocked_page_through_service_is_error_not_empty(g
             await service.aclose()
     assert exc_info.value.reason == "all_engines_failed"
     assert exc_info.value.outcomes[0].status == "error"
+
+
+def test_convert_ddgs_video_keeps_published_date():
+    result = convert_ddgs_result(
+        {"title": "T", "content": "https://v.example", "published": "2026-12-01"}, "videos"
+    )
+    assert result.published_date == "2026-12-01"
+    assert convert_ddgs_result({"content": "https://v.example"}, "videos").published_date is None
+
+
+@pytest.mark.parametrize(
+    "error, expected_type, message",
+    [
+        (DdgsTimeoutException("timed out"), SearchEngineTimeoutError, "timed out"),
+        (RatelimitException("rate limited"), SearchEngineRateLimitError, "rate limited"),
+        (DDGSException("provider failed"), SearchEngineExecutionError, "execution failed"),
+    ],
+)
+async def test_ddgs_exception_classes_map_to_domain_errors(error, expected_type, message):
+    class BrokenDDGS:
+        def text(self, query, **kwargs):
+            raise error
+
+    engine = DdgsEngine(ddgs_factory=lambda: BrokenDDGS())
+    with pytest.raises(expected_type):
+        await engine.search("q", SearchFilters())
+
+
+async def test_ddgs_no_results_exception_returns_empty():
+    class NoResultsDDGS:
+        def text(self, query, **kwargs):
+            raise DDGSException("No results found.")
+
+    engine = DdgsEngine(ddgs_factory=lambda: NoResultsDDGS())
+    assert await engine.search("q", SearchFilters()) == []

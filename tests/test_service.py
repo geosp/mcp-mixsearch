@@ -142,8 +142,24 @@ async def test_all_applicable_engines_failing_raises_search_execution_error(guar
     exc = exc_info.value
     assert exc.reason == "all_engines_failed"
     assert [o.to_dict() for o in exc.outcomes] == [
-        {"engine": "a", "role": "primary", "status": "error", "result_count": 0},
-        {"engine": "b", "role": "primary", "status": "error", "result_count": 0},
+        {
+            "engine": "a",
+            "role": "primary",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "execution_failed",
+            "retryable": True,
+            "upstream_status": None,
+        },
+        {
+            "engine": "b",
+            "role": "primary",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "execution_failed",
+            "retryable": True,
+            "upstream_status": None,
+        },
     ]
     assert "secret" not in str(exc)
 
@@ -190,8 +206,24 @@ async def test_unsupported_engine_is_recorded_without_being_called(guard):
     assert engine.calls == 0
     assert summaries["status"] == "empty"
     assert summaries["engine_outcomes"] == [
-        {"engine": "webonly", "role": "primary", "status": "unsupported", "result_count": 0},
-        {"engine": "image", "role": "primary", "status": "empty", "result_count": 0},
+        {
+            "engine": "webonly",
+            "role": "primary",
+            "status": "unsupported",
+            "result_count": 0,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        },
+        {
+            "engine": "image",
+            "role": "primary",
+            "status": "empty",
+            "result_count": 0,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        },
     ]
 
 
@@ -219,6 +251,9 @@ async def test_fallback_success_after_primary_failures_is_partial(guard):
         "role": "fallback",
         "status": "success",
         "result_count": 1,
+        "error_code": None,
+        "retryable": False,
+        "upstream_status": None,
     }
 
 
@@ -242,7 +277,15 @@ async def test_results_are_limited(guard):
     assert summaries["total_results"] == 3
     assert summaries["status"] == "success"
     assert summaries["engine_outcomes"] == [
-        {"engine": "many", "role": "primary", "status": "success", "result_count": 8}
+        {
+            "engine": "many",
+            "role": "primary",
+            "status": "success",
+            "result_count": 8,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        }
     ]
 
 
@@ -481,10 +524,42 @@ async def test_three_primaries_plus_attempted_fallback_preserves_ordered_outcome
     assert summaries["status"] == "partial"
     assert [r["title"] for r in summaries["results"]] == ["A", "F"]
     assert summaries["engine_outcomes"] == [
-        {"engine": "one", "role": "primary", "status": "success", "result_count": 1},
-        {"engine": "two", "role": "primary", "status": "empty", "result_count": 0},
-        {"engine": "three", "role": "primary", "status": "error", "result_count": 0},
-        {"engine": "Brave", "role": "fallback", "status": "success", "result_count": 1},
+        {
+            "engine": "one",
+            "role": "primary",
+            "status": "success",
+            "result_count": 1,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        },
+        {
+            "engine": "two",
+            "role": "primary",
+            "status": "empty",
+            "result_count": 0,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        },
+        {
+            "engine": "three",
+            "role": "primary",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "execution_failed",
+            "retryable": True,
+            "upstream_status": None,
+        },
+        {
+            "engine": "Brave",
+            "role": "fallback",
+            "status": "success",
+            "result_count": 1,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        },
     ]
 
 
@@ -500,7 +575,15 @@ async def test_test_engine_without_declared_sources_supports_every_source(guard)
     )
     assert summaries["status"] == "success"
     assert summaries["engine_outcomes"] == [
-        {"engine": "bare", "role": "primary", "status": "success", "result_count": 1}
+        {
+            "engine": "bare",
+            "role": "primary",
+            "status": "success",
+            "result_count": 1,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        }
     ]
 
 
@@ -541,14 +624,23 @@ async def test_info_logs_do_not_include_raw_query_or_url(guard, caplog):
     assert "SECRET-URL-VALUE" not in caplog.text
 
 
-async def test_only_missing_url_rows_report_success_outcome_and_empty_status(guard):
-    engines = [FakeEngine("bad", [SearchResult(title="no url", url=None, description="")])]
-    summaries = await make_service(guard, engines).search_summaries("q", SearchFilters())
-    assert summaries["status"] == "empty"
-    assert summaries["results"] == []
-    assert summaries["engine_outcomes"] == [
-        {"engine": "bad", "role": "primary", "status": "success", "result_count": 1}
+async def test_only_missing_url_rows_are_rejected_with_invalid_result(guard):
+    engines = [
+        FakeEngine("bad", [SearchResult(title="no url", url=None, description="")]),
+        FakeEngine("good", [result("kept")]),
     ]
+    summaries = await make_service(guard, engines).search_summaries("q", SearchFilters())
+    assert summaries["status"] == "partial"
+    assert [r["title"] for r in summaries["results"]] == ["kept"]
+    assert summaries["engine_outcomes"][0] == {
+        "engine": "bad",
+        "role": "primary",
+        "status": "error",
+        "result_count": 0,
+        "error_code": "invalid_result",
+        "retryable": False,
+        "upstream_status": None,
+    }
 
 
 async def test_all_failing_primaries_and_fallback_keep_fallback_outcome(guard):
@@ -560,8 +652,24 @@ async def test_all_failing_primaries_and_fallback_keep_fallback_outcome(guard):
         )
     assert exc_info.value.reason == "all_engines_failed"
     assert [o.to_dict() for o in exc_info.value.outcomes] == [
-        {"engine": "primary", "role": "primary", "status": "error", "result_count": 0},
-        {"engine": "Brave", "role": "fallback", "status": "error", "result_count": 0},
+        {
+            "engine": "primary",
+            "role": "primary",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "execution_failed",
+            "retryable": True,
+            "upstream_status": None,
+        },
+        {
+            "engine": "Brave",
+            "role": "fallback",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "execution_failed",
+            "retryable": True,
+            "upstream_status": None,
+        },
     ]
 
 
@@ -574,7 +682,15 @@ async def test_unsupported_fallback_is_not_attempted_or_recorded(guard):
     assert fallback.calls == 0
     assert summaries["status"] == "empty"
     assert summaries["engine_outcomes"] == [
-        {"engine": "primary", "role": "primary", "status": "empty", "result_count": 0}
+        {
+            "engine": "primary",
+            "role": "primary",
+            "status": "empty",
+            "result_count": 0,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        }
     ]
 
 
@@ -674,6 +790,9 @@ async def test_unsupported_engine_first_keeps_fusion_ranking_and_provenance(guar
         "role": "primary",
         "status": "unsupported",
         "result_count": 0,
+        "error_code": None,
+        "retryable": False,
+        "upstream_status": None,
     }
 
 

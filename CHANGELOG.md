@@ -7,6 +7,30 @@ that changes behavior, configuration or tool output.
 
 ## [Unreleased]
 
+### Added
+
+- Per-engine diagnostics (`error_code`, `retryable`, `upstream_status`) and a required explicit
+  `fallback` decision on both search tools; result counts reflect accepted resolved rows, with
+  deterministic `invalid_result`/`timeout` outcomes for rejected/resolution-timeout rows. (#30)
+- Request IDs in success payloads and provider error details, provider stage-duration logs with
+  redacted query/URL identifiers, and diagnostics footers in search Markdown plus diagnostics in
+  provider error text. (#30)
+- Bounded retries/backoff honoring `Retry-After` within the per-engine deadline (timeouts never
+  retried), DDGS exception classification and safe engine-code mappings. (#30)
+- Guarded URL resolution for allowlisted provider redirects (`/l/?uddg=`, relative `/go/v1/...`),
+  structural merged-row rejection and canonical duplicate fusion preserving engine provenance. (#30)
+- DDGS video `published` mapped to `published_date`; explicit engine dates ordered by rank/engine
+  order. (#30)
+
+### Changed
+
+- **Breaking:** contract moves to 4.0.0: required `fallback`/`request_id`/engine diagnostic fields,
+  new search Markdown diagnostics footer, provider error `details.request_id`, and URL/row validation
+  semantics. Update strict clients from the advertised schema; see `docs/compatibility.md`. (#30)
+- Provider logs correlate tool/engine/fallback/validation stages by request ID with durations and
+  redact raw query/URL secrets; third-party `primp`/`ddgs` INFO URL/exception logs are suppressed or
+  anonymized. (#30)
+
 ## [3.0.0] - 2026-12-17
 
 ### Added

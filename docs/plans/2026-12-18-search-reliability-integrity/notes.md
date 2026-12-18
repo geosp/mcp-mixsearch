@@ -327,3 +327,20 @@ Manual live check (`docs/demos/2026-12-18-search-reliability-integrity/README.md
   limitations. Repeat issue-recorded queries verbatim where safe, or sanitized equivalents when needed
   and documented; never secrets/private data/raw provider tokens. Verified build identity = commit +
   image digest/tag; CI stays offline.
+
+
+## Upstream ddgs issue draft
+
+Title: Yahoo result parser can merge several results into one row (relative redirects also appear)
+
+Body: `BaseSearchEngine.extract_results` joins all XPath matches per item with
+`" ".join("".join(item.xpath(value)).split())`. An overly broad item XPath such as Yahoo's
+`//div[contains(@class,'relsrch')]` can match a container nesting several result blocks; the title and
+body then concatenate several pages' titles/snippets while post-extraction collapses the combined
+href to the first target URL. Observed in ddgs 9.16.1 with a row whose title concatenated five page
+titles and whose description merged snippets from multiple sites under one URL. A sanitized fixture is
+included in `tests/test_search_reliability.py` (`row_validation` rejects the row); ddgs also returns
+relative `/go/v1/...` provider redirects that consumers must resolve. Expected fix: bound item
+XPaths to one result container or split extracted results per item; keep redirect links absolute or
+document supported origins. Provider-side validation rejects detected merged rows, but rows that evade
+the conservative heuristic reduce results until the parser is fixed.

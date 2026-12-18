@@ -31,9 +31,40 @@ def _app(service):
     return mcp
 
 
-OUTCOMES_OK = [{"engine": "BraveAPI", "role": "primary", "status": "success", "result_count": 2}]
-OUTCOMES_SUMMARY = [{"engine": "DDGS", "role": "primary", "status": "success", "result_count": 2}]
-OUTCOMES_EMPTY = [{"engine": "DDGS", "role": "primary", "status": "empty", "result_count": 0}]
+OUTCOMES_OK = [
+    {
+        "engine": "BraveAPI",
+        "role": "primary",
+        "status": "success",
+        "result_count": 2,
+        "error_code": None,
+        "retryable": False,
+        "upstream_status": None,
+    }
+]
+OUTCOMES_SUMMARY = [
+    {
+        "engine": "DDGS",
+        "role": "primary",
+        "status": "success",
+        "result_count": 2,
+        "error_code": None,
+        "retryable": False,
+        "upstream_status": None,
+    }
+]
+OUTCOMES_EMPTY = [
+    {
+        "engine": "DDGS",
+        "role": "primary",
+        "status": "empty",
+        "result_count": 0,
+        "error_code": None,
+        "retryable": False,
+        "upstream_status": None,
+    }
+]
+FALLBACK_OK = {"engine": "Brave", "status": "not_needed", "reason": "results_at_limit"}
 
 
 class FullService:
@@ -48,13 +79,15 @@ class FullService:
         if self.fail:
             raise SearchExecutionError(
                 "all_engines_failed",
-                [EngineOutcome("BraveAPI", "primary", "error", 0)],
+                [EngineOutcome("BraveAPI", "primary", "error", 0, "execution_failed", True, None)],
             )
         return {
             "query": query,
             "total_results": 2,
             "status": "success",
             "engine_outcomes": OUTCOMES_OK,
+            "fallback": FALLBACK_OK,
+            "request_id": "req-test",
             "results": [
                 {
                     "title": "Good",
@@ -127,6 +160,8 @@ async def test_schema_rejects_undocumented_statuses():
         "total_results": 1,
         "status": "success",
         "engine_outcomes": OUTCOMES_OK,
+        "fallback": FALLBACK_OK,
+        "request_id": "req-test",
     }
     with pytest.raises(ValidationError):
         schemas.SearchResponse.model_validate({**base, "status": "garbage"})
@@ -167,6 +202,8 @@ async def test_extraction_state_consistency_is_enforced():
         "total_results": 1,
         "status": "success",
         "engine_outcomes": OUTCOMES_OK,
+        "fallback": FALLBACK_OK,
+        "request_id": "req-test",
     }
     schemas.SearchResponse.model_validate(base)
     error_row = {
@@ -277,9 +314,12 @@ async def test_search_failure_returns_structured_envelope():
     assert result.structured_content["error"]["message"] == (
         "Search failed: all applicable search engines failed or timed out"
     )
-    assert result.content[0].text == (
-        "Search failed: all applicable search engines failed or timed out"
-    )
+    text = result.content[0].text
+    assert "Error code: search_failed" in text
+    assert "Search failed: all applicable search engines failed or timed out" in text
+    assert f"Request ID: {details['request_id']}" in text
+    assert "Reason: all_engines_failed" in text
+    assert "Fallback: none (not_configured: no_fallback_engine)" in text
 
 
 class UnexpectedService:
@@ -304,10 +344,13 @@ async def test_unexpected_service_exception_is_safe_internal_error(caplog):
         (summaries, "Tool 'get_web_search_summaries' failed with an internal error"),
     ):
         assert result.is_error
-        assert result.structured_content == {
-            "error": {"code": "internal_error", "message": expected}
-        }
-        assert result.content[0].text == expected
+        error = result.structured_content["error"]
+        assert error["code"] == "internal_error"
+        assert error["message"] == expected
+        assert "request_id" in error["details"]
+        assert "Error code: internal_error" in result.content[0].text
+        assert expected in result.content[0].text
+        assert f"Request ID: {error['details']['request_id']}" in result.content[0].text
         assert "secret" not in result.content[0].text
         assert "secret" not in str(result.structured_content)
     assert (
@@ -331,6 +374,8 @@ class BrokenShapeService:
             "total_results": 1,
             "status": "success",
             "engine_outcomes": OUTCOMES_OK,
+            "fallback": FALLBACK_OK,
+            "request_id": "req-test",
         }
 
 
@@ -349,6 +394,8 @@ class SummaryService:
             "total_results": 2,
             "status": "success",
             "engine_outcomes": OUTCOMES_SUMMARY,
+            "fallback": FALLBACK_OK,
+            "request_id": "req-test",
             "results": [
                 {
                     "title": "S",
@@ -384,7 +431,7 @@ class FailingSummaryService:
     async def search_summaries(self, query, filters):
         raise SearchExecutionError(
             "all_engines_failed",
-            [EngineOutcome("DDGS", "primary", "error", 0)],
+            [EngineOutcome("DDGS", "primary", "error", 0, "execution_failed", True, None)],
         )
 
 
@@ -406,6 +453,8 @@ class EmptyService:
             "total_results": 0,
             "status": "empty",
             "engine_outcomes": OUTCOMES_EMPTY,
+            "fallback": FALLBACK_OK,
+            "request_id": "req-test",
             "results": [],
         }
 
@@ -417,6 +466,8 @@ class EmptyService:
             "total_results": 0,
             "status": "empty",
             "engine_outcomes": OUTCOMES_EMPTY,
+            "fallback": FALLBACK_OK,
+            "request_id": "req-test",
             "results": [],
         }
 
@@ -539,6 +590,9 @@ async def test_real_service_all_engines_fail_is_search_failed_for_full_and_summa
             "role": "primary",
             "status": "error",
             "result_count": 0,
+            "error_code": "execution_failed",
+            "retryable": True,
+            "upstream_status": None,
         }
         assert "engine secret detail" not in result.content[0].text
 
@@ -612,6 +666,9 @@ async def test_real_service_unsupported_source_is_recorded_and_no_applicable_fai
         "role": "primary",
         "status": "unsupported",
         "result_count": 0,
+        "error_code": None,
+        "retryable": False,
+        "upstream_status": None,
     }
     assert webonly.calls == 0  # web-only engine is skipped for images and videos
     assert image.calls == 1
@@ -638,6 +695,9 @@ async def test_real_service_fallback_success_and_failure():
         "role": "fallback",
         "status": "success",
         "result_count": 1,
+        "error_code": None,
+        "retryable": False,
+        "upstream_status": None,
     }
 
     primary_ok = ControlledEngine(
@@ -757,6 +817,8 @@ class NullMetaService:
             "total_results": 1,
             "status": "success",
             "engine_outcomes": OUTCOMES_OK,
+            "fallback": FALLBACK_OK,
+            "request_id": "req-test",
             "results": [
                 {
                     "title": None,
@@ -807,8 +869,18 @@ async def test_builder_defaults_missing_fetch_status_to_not_requested():
             "total_results": 1,
             "status": "success",
             "engine_outcomes": [
-                {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+                {
+                    "engine": "DDGS",
+                    "role": "primary",
+                    "status": "success",
+                    "result_count": 1,
+                    "error_code": None,
+                    "retryable": False,
+                    "upstream_status": None,
+                }
             ],
+            "fallback": FALLBACK_OK,
+            "request_id": "req-test",
             "results": [
                 {
                     "title": "T",
@@ -859,8 +931,18 @@ def test_advertised_schema_requires_fields_and_rejects_unknown_enums():
         "total_results": 0,
         "status": "empty",
         "engine_outcomes": [
-            {"engine": "DDGS", "role": "primary", "status": "empty", "result_count": 0}
+            {
+                "engine": "DDGS",
+                "role": "primary",
+                "status": "empty",
+                "result_count": 0,
+                "error_code": None,
+                "retryable": False,
+                "upstream_status": None,
+            }
         ],
+        "fallback": FALLBACK_OK,
+        "request_id": "req-test",
     }
     jsonschema.validate(base, schema)
     for missing in ("status", "engine_outcomes", "results", "total_results"):
@@ -904,7 +986,7 @@ class InvalidOutcomeService:
     ):
         raise SearchExecutionError(
             "all_engines_failed",
-            [EngineOutcome("X", "primary", "bogus", 0)],  # type: ignore[arg-type]
+            [EngineOutcome("X", "primary", "bogus", 0, None, False, None)],  # type: ignore[arg-type]
         )
 
 
@@ -912,10 +994,5 @@ async def test_invalid_search_execution_outcome_is_provider_internal_error():
     async with Client(_app(InvalidOutcomeService())) as client:
         result = await client.call_tool("full_web_search", {"query": "q"}, raise_on_error=False)
     assert result.is_error
-    assert result.structured_content == {
-        "error": {
-            "code": "internal_error",
-            "message": "Tool 'full_web_search' failed with an internal error",
-        }
-    }
+    assert result.structured_content["error"]["code"] == "internal_error"
     assert "bogus" not in str(result.structured_content)

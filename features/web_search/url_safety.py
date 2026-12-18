@@ -16,7 +16,7 @@ import logging
 import socket
 import time
 from typing import Awaitable, Callable, Dict, List, Optional, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 from playwright.async_api import Route
@@ -127,3 +127,122 @@ class URLGuard:
             await route.abort("blockedbyclient")
             return
         await route.continue_()
+
+
+class URLResolutionTimeout(TimeoutError):
+    """Raised when a supported provider redirect cannot be resolved within its hop timeout."""
+
+
+DEFAULT_HOP_TIMEOUT_SECONDS = 5.0
+DEFAULT_RESOLUTION_MAX_HOPS = 5
+DEFAULT_RESOLUTION_MAX_CONCURRENCY = 5
+
+# Relative provider redirects are resolved only against explicit, supported origins.
+RELATIVE_PROVIDER_ORIGINS: Dict[str, str] = {
+    "/l/": "https://duckduckgo.com",
+    "/go/v1/": "https://search.brave.com",
+}
+
+
+class ProviderURLResolver:
+    """Validates result URLs and resolves supported provider redirects with guarded bounded hops."""
+
+    def __init__(
+        self,
+        http_client: httpx.AsyncClient,
+        guard: URLGuard,
+        *,
+        max_hops: int = DEFAULT_RESOLUTION_MAX_HOPS,
+        hop_timeout_seconds: float = DEFAULT_HOP_TIMEOUT_SECONDS,
+        max_concurrency: int = DEFAULT_RESOLUTION_MAX_CONCURRENCY,
+        relative_origins: Optional[Dict[str, str]] = None,
+    ):
+        self._http = http_client
+        self._guard = guard
+        self.max_hops = max_hops
+        self.hop_timeout_seconds = hop_timeout_seconds
+        self._semaphore = asyncio.Semaphore(max_concurrency)
+        self.relative_origins = dict(relative_origins or RELATIVE_PROVIDER_ORIGINS)
+
+    def _unwrap_uddg(self, url: str) -> Optional[str]:
+        parts = urlsplit(url)
+        if not parts.path.startswith("/l/"):
+            return None
+        target = parse_qs(parts.query).get("uddg")
+        if not target:
+            return None
+        candidate = target[0].strip()
+        target_parts = urlsplit(candidate)
+        if target_parts.scheme.lower() not in ALLOWED_SCHEMES or not target_parts.hostname:
+            raise UnsafeURLError("redirect target is not an absolute http(s) URL")
+        return candidate
+
+    def _prepare(self, url: object) -> Tuple[str, bool]:
+        """Return (candidate_url, needs_redirect_probe) or raise UnsafeURLError."""
+        if not isinstance(url, str):
+            raise UnsafeURLError("result URL is not a string")
+        raw = url.strip()
+        if not raw or any(ch.isspace() for ch in raw):
+            raise UnsafeURLError("result URL is malformed")
+
+        parts = urlsplit(raw)
+        scheme = parts.scheme.lower()
+        if scheme in ALLOWED_SCHEMES and parts.hostname:
+            unwrapped = self._unwrap_uddg(raw)
+            if unwrapped is not None:
+                return unwrapped, False
+            if (
+                parts.path.startswith("/go/v1/")
+                and (parts.hostname or "").lower() == "search.brave.com"
+            ):
+                return raw, True
+            return raw, False
+
+        if not scheme and not parts.netloc and raw.startswith("/") and not raw.startswith("//"):
+            for prefix, origin in self.relative_origins.items():
+                if raw.startswith(prefix):
+                    candidate = origin.rstrip("/") + raw
+                    unwrapped = self._unwrap_uddg(candidate)
+                    if unwrapped is not None:
+                        return unwrapped, False
+                    return candidate, True
+        raise UnsafeURLError("result URL is not an allowed absolute http(s) URL")
+
+    async def resolve(self, url: object) -> str:
+        """Return a validated absolute URL or raise UnsafeURLError/URLResolutionTimeout."""
+        candidate, needs_probe = self._prepare(url)
+        if not needs_probe:
+            return candidate
+
+        current = candidate
+        original = candidate
+        for hop in range(self.max_hops + 1):
+            await self._guard.check(current)
+            try:
+                async with self._semaphore:
+                    async with asyncio.timeout(self.hop_timeout_seconds):
+                        async with self._http.stream(
+                            "GET", current, follow_redirects=False
+                        ) as response:
+                            status = response.status_code
+                            location = response.headers.get("location")
+            except TimeoutError as exc:
+                raise URLResolutionTimeout("provider redirect timed out") from exc
+
+            if 300 <= status < 400:
+                if not location:
+                    raise UnsafeURLError("redirect response has no location")
+                if hop >= self.max_hops:
+                    raise UnsafeURLError("provider redirect exceeded hop limit")
+                current = urljoin(current, location)
+                parts = urlsplit(current)
+                if parts.scheme.lower() not in ALLOWED_SCHEMES or not parts.hostname:
+                    raise UnsafeURLError("redirect location is not an absolute http(s) URL")
+                continue
+            if 200 <= status < 300:
+                if hop == 0 and current == original:
+                    raise UnsafeURLError("provider redirect did not redirect")
+                return current
+            raise UnsafeURLError("provider redirect returned an unusable status")
+
+        raise UnsafeURLError("provider redirect exceeded hop limit")
