@@ -54,3 +54,9 @@ Mechanical check: plan check 0 errors/0 warnings; 0 unticked tasks; all delivere
 | N5 | Nit | Plan phases table said draft 0/4 while phase in progress with 4/4 tasks. | fixed: table updated to current status |
 
 All findings fixed/accepted; no Blocker/Major open; reviewer completed; tests for fixes pass. `impl_review.status: passed`.
+
+## 2026-12-19 · done · phase 01
+All tasks checked, impl review passed, full checks and branch-image live check recorded. Next: close plan and open PR.
+
+## 2026-12-19 · ADR review
+ADRs in force reviewed: ADR-0001 (fusion/RRF), ADR-0002 (Docker image holds the app), ADR-0005 (search reliability diagnostics/URL integrity; supersedes 0004). Created ADRs: none needed. The default `startpage` backend, protocol-relative normalization and empty-outcome documentation are tactical configuration/documentation decisions recorded in `docs/decision-log.md`; ADR-0005's retry policy and URL-integrity contract remain in force unchanged.

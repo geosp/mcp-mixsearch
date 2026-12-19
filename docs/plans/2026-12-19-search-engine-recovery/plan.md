@@ -1,13 +1,13 @@
 ---
 title: Recover web search from DDGS wrapper links and DuckDuckGo throttling
-status: in-progress
+status: closed
 created: 2026-12-19
 updated: 2026-12-19
 risk: standard
 triggers: []
 design_review: { status: passed, rounds: 1, last: 2026-12-19 }
 approved: 2026-12-19
-adr_review: null
+adr_review: 2026-12-19
 ---
 
 # Recover web search from DDGS wrapper links and DuckDuckGo throttling
@@ -187,7 +187,7 @@ not revert URL normalization or docs.
 
 | Phase | Title | Status | Tasks |
 | --- | --- | --- | --- |
-| 01 | Safe DDGS defaults and wrapper normalization | impl-reviewed | 4/4 |
+| 01 | Safe DDGS defaults and wrapper normalization | done | 4/4 |
 
 ## Decision log
 
