@@ -21,66 +21,80 @@ passed row validation but `_resolve_rows` dropped them.
 
 ### Live probes (same host, 2026-12-19)
 
-- `curl` against `https://html.duckduckgo.com/html/?q=python+asyncio` returned HTTP 202 for both GET
-  and POST (`https://lite.duckduckgo.com/lite/` also 202; `https://duckduckgo.com/html/` 302).
-  The 202 response carried no `Retry-After` header.
+- `curl` against `https://html.duckduckgo.com/html/?q=python+asyncio` returned HTTP 202 for both GET and POST (`https://lite.duckduckgo.com/lite/` also 202;
+  `https://duckduckgo.com/html/` 302). The 202 response carried no `Retry-After` header.
 - `ddgs` 9.16.1 installed engine registry:
   - text: `brave`, `duckduckgo`, `grokipedia`, `mojeek`, `startpage`, `wikipedia`, `yahoo`
   - news: `bing`, `duckduckgo`, `yahoo`
   - images: `bing`, `duckduckgo`
   - videos: `duckduckgo`
-  - `google` and `bing` are not registered text backend keys (passing them logs a warning and falls
-    back to `auto`).
-- `DDGS().text(..., backend="brave")` returned `href` values such as
-  `/go/v1/<token>`; `backend="duckduckgo"` can emit `//duckduckgo.com/l/?uddg=...` because
-  `ddgs` `_normalize_url` only unquotes.
+  - Passing `google` or `bing` as a text backend is not a registered key; ddgs logs a warning and
+    falls back to `auto`.
+- `DDGS().text(..., backend="brave")` returned `href` values such as `/go/v1/<token>`;
+  `backend="duckduckgo"` can emit `//duckduckgo.com/l/?uddg=...` because `ddgs` `_normalize_url`
+  only unquotes.
 - `ProviderURLResolver.resolve("/go/v1/<token>")` raised
   `UnsafeURLError: provider redirect did not redirect`; `curl` of
-  `https://search.brave.com/go/v1/<token>` returned HTTP 200 HTML containing a `url-cloak-nonce`
-  script that requires browser JavaScript and WebAssembly (not a 3xx redirect).
-- `DDGS().text(..., backend="yahoo")` returned direct `https://...` URLs; `startpage` returned direct
-  `https://...` URLs when not throttled. `DDGS().text(..., backend="startpage,yahoo")` returned five
-  direct rows on a successful probe.
+  `https://search.brave.com/go/v1/<token>` returned HTTP 200 HTML containing `url-cloak-nonce`
+  JavaScript that requires browser JavaScript and WebAssembly, not a 3xx redirect.
+- `DDGS().text(..., backend="startpage")` returned direct `https://...` URLs whose converted rows
+  all passed `validate_rows`; `backend="yahoo"` also returned direct URLs but Yahoo's broad XPath is
+  the known merged-title source from the previous plan's upstream draft. `mojeek`, `grokipedia` and
+  `wikipedia` returned `"No results found."` in the probe.
 - `convert_ddgs_result` leaves `//...` URLs unchanged; `parse_ddg_html` already uses
   `_preserve_ddg_redirect` to prefix `https:`.
+
+### ddgs internal failure handling
+
+In installed `ddgs` 9.16.1, `BaseSearchEngine.request()` returns `None` for non-200 statuses,
+`BaseSearchEngine.search()` returns `None`, and `DDGS._search_sync` raises
+`DDGSException(err or "No results found.")` when no rows are collected. `DdgsEngine` maps the exact
+`"No results found."` sentinel to `[]`, so `_run_engine` records `status: "empty"`. Therefore an
+HTTP 202/429 from `startpage` (or another ddgs backend) is neither retried by the service's retry
+loop nor reported as `rate_limited`; other primaries and the below-limit Brave fallback cover it.
 
 ## D1 · Safe defaults and installed ddgs backend names
 
 Unset `DDGS_BACKEND` currently flows through `WebSearchConfig.ddgs_backend` default `"auto"` into
-`DdgsEngine(config.ddgs_backend)` (`features/web_search/service.py:231`). `auto` selects engines
-shuffled by priority and includes Brave/DuckDuckGo wrapper backends. The safe web default uses
-`startpage,yahoo`, both valid text keys in the installed registry, while non-web methods keep `auto`
-because those categories have different engine keys and no wrapper fix is in scope.
+`DdgsEngine(config.ddgs_backend)` (`features/web_search/service.py:231`). `auto` selects engines in
+priority order and includes Brave/DuckDuckGo wrapper backends. The default web value becomes
+`startpage`; `auto` remains for `news`, `images` and `videos` because their engine key sets differ.
+`startpage` was chosen over `startpage,yahoo` because Yahoo's parser can concatenate several result
+blocks into one row (the first logged request had 8 `merged_title` rejections); Yahoo remains
+available through explicit `DDGS_BACKEND`.
 
-The engine should resolve an unset/blank backend per search method:
-
-- source `web` → `startpage,yahoo`
-- source `news`, `images`, `videos` → `auto`
-- any explicit `DDGS_BACKEND` string → verbatim
-
-Changing `config.WebSearchConfig.ddgs_backend` to `Optional[str] = None` preserves `DdgsEngine("auto")`
-test construction and explicit overrides.
+`WebSearchConfig.ddgs_backend` becomes `Optional[str] = None`. `DdgsEngine._resolve_backend(source)`
+uses `backend.strip()` when non-empty, else `startpage` for `web` and `auto` otherwise. New tests
+cover unset, empty/whitespace and explicit values for all sources.
 
 ## D2 · Protocol-relative normalization
 
-`_preserve_ddg_redirect` at `features/web_search/engines.py:339` already maps a leading `//` to
-`https:`. Reusing that rule in `convert_ddgs_result` handles DDGS rows without widening
-`ProviderURLResolver`, which continues to require an absolute http(s) URL and unwraps allowed
-`https://duckduckgo.com/l/?uddg=...` targets with `URLGuard` checks.
+`_preserve_ddg_redirect` at `features/web_search/engines.py:339` already converts a leading `//` to
+`https:`. Reusing it in `convert_ddgs_result` covers DDGS rows in every result method without
+widening `ProviderURLResolver`. Existing resolver tests already cover absolute
+`https://duckduckgo.com/l/?uddg=...` guarded unwrapping, so new tests target conversion (`//...` and
+direct URLs across text `href`, news `url`, images `url`, videos `content`).
 
-## D3 · Retry behavior
+## D3 · Retry policy and throttling limits
 
-Constants at `features/web_search/service.py:61-64` are `RETRY_MAX_ATTEMPTS = 2`,
-`RETRY_BASE_DELAY_SECONDS = 0.5`, `RETRY_MAX_DELAY_SECONDS = 5.0`,
-`MIN_RETRY_ATTEMPT_SECONDS = 0.05`. The loop computes exponential backoff `base * 2 ** (attempt - 1)`
-and honors `Retry-After`; it skips a retry when the delay plus the minimum attempt no longer fits the
-deadline. Raising `RETRY_MAX_ATTEMPTS` to 3 yields delays of 0.5 s and 1.0 s for a 10 s deadline.
+ADR-0005 Decision item 2 fixes retryable non-timeout engine failures at max 2 attempts; the plan
+leaves `RETRY_MAX_ATTEMPTS = 2` unchanged. Observed DuckDuckGo HTTP 202s succeeded on attempt 2 after
+the existing 0.5 s retry; sustained 202s have no `Retry-After` and persisted in live probes, so a
+third attempt has no observed benefit and would add up to 50% more outbound requests and require a
+superseding ADR. README/changelog document that sustained DuckDuckGo 202 is upstream throttling and
+DDGS internal throttling appears as `empty`.
 
-Tests that assert the old two-attempt cap:
+## Tests
 
-- `tests/test_search_reliability.py::test_retries_stop_at_max_attempts_for_shared_provider_failures`
-  asserts `ddgs.calls == 2 and duck.calls == 2`.
-- `tests/test_search_reliability.py::test_retryable_rate_limit_retries_and_correlates_logs` expects
-  `calls == 2` for a one-failure engine (unchanged) and checks `attempt 2 started`.
-- `tests/test_search_reliability.py::test_tiny_deadline_skips_retry_and_preserves_rate_limit_diagnostic`
-  and `test_retry_after_larger_than_deadline_skips_retry_and_keeps_diagnostic` remain valid.
+- `tests/test_engines.py::test_ddgs_engine_passes_real_ddgs_parameters` uses an explicit `"auto"`
+  backend and stays unchanged; add cases for unset/blank defaults and explicit pass-through across
+  sources.
+- `tests/test_engines.py::test_convert_ddgs_result` covers direct URLs across methods; add
+  protocol-relative `//...` cases over text/news/images/videos and keep direct URL expectations.
+- `tests/test_service.py::test_engine_order_depends_on_brave_api_key` constructs
+  `WebSearchConfig(brave_api_key=None)` without a DDGS override; `DdgsEngine._backend` becomes
+  `None`, and the explicit `ddgs_backend="bing"` case remains `_backend == "bing"`.
+- Existing resolver tests
+  (`tests/test_search_reliability.py::test_resolver_guards_uddg_redirect_targets_and_only_unwraps_duckduckgo`)
+  cover the normalized absolute wrapper path; no duplicate resolver test is added.
+- No retry tests change because `RETRY_MAX_ATTEMPTS` stays 2.

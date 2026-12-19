@@ -1,46 +1,45 @@
 ---
 phase: 1
-title: Safe DDGS defaults, wrapper normalization and 202 retries
+title: Safe DDGS defaults and wrapper normalization
 status: draft
 branch: null
 base: null
-delivers: [R1, R2, R3, R4]
-design_review: { status: none, rounds: 0, last: null }
+delivers: [R1, R2, R3]
+design_review: { status: passed, rounds: 1, last: 2026-12-19 }
 impl_review: { status: none, rounds: 0, last: null }
-approved: null
+approved: 2026-12-19
 ---
 
-# Phase 01 · Safe DDGS defaults, wrapper normalization and 202 retries
+# Phase 01 · Safe DDGS defaults and wrapper normalization
 
 ## Goal
 
-Unset `DDGS_BACKEND` produces usable web results through direct-URL backends, DDGS protocol-relative
-redirect URLs normalize and resolve, rate-limited engines get a bounded third attempt, and docs,
-changelog and evidence match the behavior.
+Unset or blank `DDGS_BACKEND` uses direct-URL `startpage` for web searches, DDGS protocol-relative
+redirect URLs normalize and resolve, and docs/changelog/decision log state the defaults and remaining
+limits.
 
 ## Tasks
 
 ### 1. Implementation and configuration
 
-- [ ] 1.1 Make `WebSearchConfig.ddgs_backend` optional (`None` when unset) and resolve defaults in
-  `DdgsEngine`: web uses `startpage,yahoo`, other sources use `auto`, explicit values pass through
-  verbatim (R1, D1). Verify: new tests assert the three backend selection cases and update
-  `tests/test_service.py` wiring expectations.
-- [ ] 1.2 Normalize protocol-relative DDGS result URLs in `convert_ddgs_result` using the existing
-  `https:` rule for every method (R2, D2). Verify: conversion tests cover `//...` and direct URLs,
-  plus a resolver test showing the normalized `uddg` wrapper resolves to its public target.
-- [ ] 1.3 Raise `RETRY_MAX_ATTEMPTS` from 2 to 3 in `features/web_search/service.py` without changing
-  delay caps, `Retry-After` or deadline behavior (R3, D3). Verify: update
-  `test_retries_stop_at_max_attempts_for_shared_provider_failures`, add a two-failures-then-success
-  test for HTTP 202, and keep the deadline/Retry-After tests passing.
-- [ ] 1.4 Update `README.md`, `.env.example`, `config.py` help text and `CHANGELOG.md` Unreleased;
-  add a `docs/decision-log.md` row for the configuration-default decision (R4). Verify: docs match
-  `DdgsEngine` behavior and contract/example tests stay green.
+- [ ] 1.1 Make `WebSearchConfig.ddgs_backend` optional (blank/whitespace treated as unset) and resolve
+  defaults in `DdgsEngine`: web uses `startpage`, other sources use `auto`, explicit values pass
+  through verbatim (R1, D1). Verify: new tests cover unset, `""`, whitespace and explicit values for
+  web/news/images/videos; update `tests/test_service.py` wiring expectations if needed.
+- [ ] 1.2 Normalize protocol-relative DDGS result URLs in `convert_ddgs_result` by reusing
+  `_preserve_ddg_redirect` for every result method (R2, D2). Verify: parameterized conversion tests
+  cover `//duckduckgo.com/l/?uddg=...` and direct URLs over text/news/images/videos; existing
+  resolver tests cover the normalized absolute wrapper, so add no duplicate resolver test.
+- [ ] 1.3 Update `README.md`, `.env.example` (do not ship `DDGS_BACKEND=auto` as the active example),
+  `config.py` help text, `CHANGELOG.md` Unreleased and a `docs/decision-log.md` row (R3). Document
+  optional/default/pass-through behavior, Brave `/go/v1/` url-cloak unresolvable over HTTP, DDGS
+  internal throttling as `empty`, and unchanged two-attempt retry under sustained HTTP 202. Verify:
+  inspect the diff against the content checklist in R3.
 
 ### 2. Verification and close
 
-- [ ] 1.5 Run the project checks and a live HTTP MCP check after building the branch image; record
-  safe observations in `docs/demos/2026-12-19-search-engine-recovery/README.md` (R1, R2, R3; manual
-  check required for live search behavior). Verify: checks pass, live search returns DDGS rows (or
-  documented partial outcomes) with no relative URLs, and the demo record states machine/versions/
-  commands/observations.
+- [ ] 1.4 Run the project checks and a live HTTP MCP check after building the branch image; record
+  safe observations in `docs/demos/2026-12-19-search-engine-recovery/README.md` with all six fields
+  from `docs/demos/README.md` (Result, Machine, Versions, Who ran it, Commands, Observations) and the
+  PR link (R1, R2; manual check required for live search behavior). Verify: checks pass, live search
+  has no relative URLs and reports engine outcomes safely.

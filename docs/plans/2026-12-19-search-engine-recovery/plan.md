@@ -1,12 +1,12 @@
 ---
 title: Recover web search from DDGS wrapper links and DuckDuckGo throttling
-status: draft
+status: approved
 created: 2026-12-19
 updated: 2026-12-19
 risk: standard
 triggers: []
-design_review: { status: none, rounds: 0, last: null }
-approved: null
+design_review: { status: passed, rounds: 1, last: 2026-12-19 }
+approved: 2026-12-19
 adr_review: null
 ---
 
@@ -14,140 +14,155 @@ adr_review: null
 
 ## Summary
 
-Live v4.0.0 logs on 2026-12-19 show the DDGS engine dropping every row on three searches. Its
-default `auto` text backend returned relative `/go/v1/<token>` Brave wrapper links, which the
-resolver cannot follow because Brave replies HTTP 200 with a JavaScript url-cloak page, and
-protocol-relative DuckDuckGo `uddg` links, which DDGS does not normalize. DuckDuckGo HTML scraping
-also receives HTTP 202 throttling; the current two-attempt retry recovers only brief cases. This
-plan makes unset `DDGS_BACKEND` use direct-URL web backends (`startpage,yahoo`), normalizes
-protocol-relative DDGS result URLs, and allows three bounded retry attempts. Tool schemas and the
-4.0.0 contract stay unchanged; provider throttling can still produce partial results, covered by
-the existing fallback and diagnostics.
+Live v4.0.0 logs on 2026-12-19 show the DDGS engine dropping every row on three searches. With
+unset `DDGS_BACKEND`, the default `auto` backend selected Brave rows with relative `/go/v1/<token>`
+wrapper links, which the resolver rejects because Brave answers HTTP 200 with a JavaScript
+url-cloak page instead of a redirect; DDGS can also emit protocol-relative DuckDuckGo
+`//duckduckgo.com/l/?uddg=...` wrappers that its conversion leaves unnormalized. This plan changes
+the unset DDGS web default to `startpage` (direct URLs; `auto` stays for news/images/videos),
+normalizes protocol-relative DDGS result URLs, and documents the remaining limits: Brave wrappers
+cannot be resolved over HTTP, and DDGS reports internal backend throttling as `empty`, not a
+retryable error. The tool contract and two-attempt retry policy stay unchanged.
 
 ## Why
 
-Logs from three HTTP MCP searches in the local v4.0.0 container (2026-12-19 20:29-20:30 UTC) show
-DDGS `accepted=0` with rejected counts 8, 5 and 3 while the resolver accepted 8, 5 and 3 DuckDuckGo
-HTML rows. Two of those DuckDuckGo calls failed attempt 1 with `rate_limited` HTTP 202 and succeeded
-on attempt 2. Later live probes show Brave `/go/v1/` returning a 200 HTML url-cloak page (not a 3xx
-redirect), `ddgs` 9.16.1 `brave` rows using that shape, `duckduckgo` rows leaving wrappers
-protocol-relative, and `startpage`/`yahoo` returning direct destination URLs. The resolver rejects
-`/go/v1/` with `provider redirect did not redirect` and rejects `//...` as non-absolute. Evidence:
-notes.md#evidence.
+Three HTTP MCP searches in the local v4.0.0 container (2026-12-19 20:29-20:30 UTC) show DDGS
+`accepted=0` with rejected counts 8, 5 and 3 while the resolver accepted 8, 5 and 3 DuckDuckGo HTML
+rows. The first request rejected all 8 DDGS rows before resolution with `validation_reasons=merged_title`;
+the next two passed row validation (`validation_reasons=none`) and were rejected during resolution.
+Two DuckDuckGo HTML calls failed attempt 1 with `rate_limited` HTTP 202 and succeeded on attempt 2.
+Live probes show Brave `/go/v1/` returning HTTP 200 HTML (url-cloak JavaScript/WASM, not 3xx), DDGS
+`brave` rows using that shape, DDGS `duckduckgo` rows able to keep `//...` wrappers, and
+`startpage` returning direct URLs whose rows pass `validate_rows`. Evidence: notes.md#evidence.
 
 ## What changes
 
-- Unset `DDGS_BACKEND` uses `startpage,yahoo` for web searches and `auto` for news/images/videos;
-  explicit `DDGS_BACKEND` values pass through verbatim. This changes the default config behavior,
-  not the wire contract.
-- DDGS result conversion normalizes protocol-relative `//...` URLs to `https://...`.
-- Retry budget rises from 2 to 3 total attempts, keeping the existing capped exponential backoff,
-  `Retry-After` handling and deadline check.
+- Unset or blank `DDGS_BACKEND` uses `startpage` for web searches and `auto` for news/images/videos;
+  explicit nonblank values pass through verbatim for all sources. This changes only default config
+  behavior, not the wire contract.
+- DDGS result conversion normalizes protocol-relative `//...` URLs to `https://...` using the
+  existing `_preserve_ddg_redirect` rule, for every result method.
 - README, `.env.example`, `config.py` help text, `CHANGELOG.md` and `docs/decision-log.md` document
-  the new default and the Brave wrapper limitation.
+  the default and the remaining limits. The retry policy stays at two attempts.
 
 ### Non-goals
 
-- Browser-resolving Brave `/go/v1/` url-cloak pages, adding a proxy, or a circuit breaker; users can
-  set `DDGS_BACKEND` or `BRAVE_API_KEY` and the Brave browser fallback stays in place.
-- Accepting arbitrary protocol-relative URLs in `ProviderURLResolver`.
-- Fixing the upstream `ddgs` Yahoo merged-title parser; its draft issue remains in the previous
-  plan's notes.
-- Changing tool output schemas, bumping the package version, or editing ADR-0005.
+- Raising the retry cap or adding a DuckDuckGo retry/backoff or proxy; that would change ADR-0005
+  without evidence a third attempt recovers sustained 202 throttling.
+- Browser-resolving Brave `/go/v1/` url-cloak pages, or accepting arbitrary protocol-relative URLs
+  in `ProviderURLResolver`.
+- Fixing the upstream `ddgs` Yahoo merged-title parser; its draft issue stays in the previous plan's
+  notes, so Yahoo is not in the unset web default.
+- Changing non-web DDGS backend selection (`auto` remains), tool output schemas, package version or
+  ADR-0005.
 
 ## Terms
 
 - **DDGS engine**: the `DdgsEngine` wrapper around the `ddgs` metasearch library.
-- **DuckDuckGo HTML engine**: the `DuckDuckGoHtmlEngine` scraping `html.duckduckgo.com`.
+- **DuckDuckGo HTML engine**: the `DuckDuckGoHtmlEngine` scraper for `html.duckduckgo.com`.
+- **Result method**: one `ddgs` search method: text (web), news, images or videos.
 - **Provider wrapper URL**: a provider redirect URL such as `/go/v1/<opaque>` or
   `//duckduckgo.com/l/?uddg=...` that must resolve to a destination.
-- **Url-cloak page**: Brave's HTTP 200 HTML page for `/go/v1/...` that requires browser JavaScript
-  and WebAssembly, so an HTTP redirect probe cannot resolve it.
-- **Safe web default**: `startpage,yahoo`, the installed ddgs 9.16.1 text backends observed
-  returning direct destination URLs.
-- **Attempt**: one call to `engine.search(...)` inside the per-engine retry loop (default engine
-  deadline `ENGINE_TIMEOUT_SECONDS`, 10 s).
+- **Url-cloak page**: Brave's HTTP 200 HTML page for `/go/v1/...` links that requires browser
+  JavaScript and WebAssembly, so an HTTP redirect probe cannot resolve it.
+- **Safe web default**: `startpage`, the installed ddgs 9.16.1 text backend observed returning
+  direct destination URLs with rows passing `validate_rows`.
+- **ProviderURLResolver**: existing validator/resolver for result URLs; it accepts absolute public
+  http(s) URLs and allowlisted relative provider origins (`/l/` to DuckDuckGo, `/go/v1/` to Brave),
+  guards every hop with `URLGuard`, and enforces hop/timeout caps.
+- **Guarded `uddg` unwrapping**: the resolver extracts the `uddg` target from an allowed
+  `https://duckduckgo.com/l/` URL, checks the target is a public http(s) URL with `URLGuard`, and
+  returns it without fetching the destination.
+- **Fusion**: the existing reciprocal-rank-fusion stage that deduplicates and merges accepted engine
+  rows by normalized URL; it runs after validation/resolution and is unchanged.
+- **Fallback**: the existing Brave browser engine (`Brave`) queried for web searches when merged
+  results are below `limit`.
+- **Partial**: the existing search status when at least one applicable engine fails but another
+  succeeds.
+- **Empty result sentinel**: the exact `ddgs` exception `"No results found."`; `DdgsEngine` maps it
+  to `[]`, so DDGS internal backend throttling appears as an `empty` outcome, not a retryable error.
 
 ## Requirements
 
-### R1 · Safe default DDGS web backends
+### R1 · Safe default DDGS backends
 
-When `DDGS_BACKEND` is unset, DDGS web searches must pass `startpage,yahoo` to `ddgs`; explicit
-values must be used verbatim and non-web searches must keep `auto`.
-- **Given** unset `DDGS_BACKEND`, **when** a web search runs, **then** `ddgs` receives `backend="startpage,yahoo"`.
-- **Given** `DDGS_BACKEND=auto` or another explicit value, **when** a web or news search runs, **then** `ddgs` receives that value verbatim.
-- **Given** unset `DDGS_BACKEND`, **when** a news, images or videos search runs, **then** `ddgs` receives `backend="auto"`.
+Unset or blank `DDGS_BACKEND` must select `startpage` for web searches and `auto` for
+news/images/videos; explicit nonblank values must pass through verbatim for every source.
+- **Given** unset `DDGS_BACKEND` (or `""`/whitespace), **when** a web search runs, **then** `ddgs` receives `backend="startpage"`.
+- **Given** unset or blank `DDGS_BACKEND`, **when** a news, images or videos search runs, **then** `ddgs` receives `backend="auto"`.
+- **Given** an explicit nonblank value such as `auto` or `startpage,yahoo`, **when** any web/news/images/videos search runs, **then** `ddgs` receives that value verbatim.
 
 ### R2 · Protocol-relative DDGS URLs are normalized
 
-DDGS result conversion must turn a protocol-relative `//` URL into an `https:` URL for every result
-method; other URLs must stay unchanged.
-- **Given** a ddgs row with `//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com`, **when** converted, **then** `result.url` starts with `https://duckduckgo.com/l/?uddg=`.
-- **Given** a ddgs row with `https://example.com/path`, **when** converted, **then** `result.url` is unchanged.
-- **Given** the normalized wrapper URL, **when** the resolver processes it, **then** existing guarded `uddg` unwrapping returns the public target.
+DDGS result conversion must turn a leading `//` into `https:` for every result method; other URLs
+must stay unchanged.
+- **Given** a ddgs row with a protocol-relative URL in its URL field, **when** converted for text (`href`), news (`url`), images (`url`) or videos (`content`), **then** `result.url` starts with `https://`.
+- **Given** a ddgs row with a direct `https://...` URL, **when** converted, **then** `result.url` is unchanged.
+- **Given** a normalized `https://duckduckgo.com/l/?uddg=...` URL, **when** processed by `ProviderURLResolver`, **then** existing guarded `uddg` unwrapping returns the public target.
 
-### R3 · Bounded third attempt for a throttled engine
+### R3 · Documentation and decision log match behavior
 
-Rate-limited engine failures must be retried up to three total attempts with the existing capped
-backoff and deadline rules.
-- **Given** an engine fails attempts 1 and 2 with `rate_limited` HTTP 202, **when** attempt 3 succeeds within the deadline, **then** the outcome is `success` and three attempts are logged.
-- **Given** an engine always returns `rate_limited`, **when** the deadline allows all attempts, **then** it is called three times and the last safe diagnostic is preserved.
-- **Given** a `Retry-After` or backoff delay that leaves no deadline budget, **when** a retry is considered, **then** no extra attempt is made.
-
-### R4 · Docs, changelog and decision log match behavior
-
-User-facing configuration docs, changelog and decision log must state the unset DDGS web default and
-the Brave wrapper limitation without a version bump.
-- **Given** the README, `.env.example` and `config.py` help, **when** a reader configures the server, **then** they see `DDGS_BACKEND` is optional, its web default is `startpage,yahoo`, explicit values pass through, and `auto`/`brave` can return unresolvable `/go/v1/` wrappers.
-- **Given** `CHANGELOG.md`, **when** this change lands, **then** the `Unreleased` section has a concise behavior note.
+README, `.env.example`, `config.py` help, `CHANGELOG.md` and `docs/decision-log.md` must state the
+optional `DDGS_BACKEND`, the unset web default `startpage`, explicit pass-through, and the remaining
+limits without a version bump.
+- **Given** the docs and config help, **when** a reader configures the server, **then** they see `DDGS_BACKEND` is optional, unset/blank web searches use `startpage`, non-web searches use `auto`, and explicit values pass through.
+- **Given** `.env.example`, **when** copied unchanged, **then** `DDGS_BACKEND` is not pinned to `auto` (commented out or blank) so the safe default applies.
+- **Given** the changelog and decision log, **when** this change lands, **then** they note Brave `/go/v1/` wrappers cannot be resolved over HTTP and DDGS backend throttling appears as `empty` (not retried), while sustained DuckDuckGo HTTP 202 is upstream with the two-attempt retry unchanged.
 
 ## Decisions
 
-### D1 · Direct-URL defaults for unset DDGS web searches
+### D1 · `startpage` as the unset DDGS web default
 
-Keep DDGS for all sources; when `DDGS_BACKEND` is unset use `startpage,yahoo` for web only and
-`auto` for news/images/videos; explicit values pass through. Rejected: removing DDGS (loses
-news/images/videos and primary coverage), resolving Brave wrappers in the browser (couples resolver
-to the browser and slows each row), forking `ddgs` (out of scope). Details: notes.md#d1
+Use `startpage` for web when `DDGS_BACKEND` is unset/blank, `auto` for other sources, and pass
+explicit values verbatim. Rejected: `startpage,yahoo` (Yahoo's parser merges rows and caused the
+first logged `merged_title` rejections), keeping `auto` (Brave wrappers), removing DDGS (loses
+news/images/videos and primary coverage), resolving Brave wrappers in a browser (couples the
+resolver to the browser). Details: notes.md#d1
 
 ### D2 · Normalize protocol-relative URLs at DDGS conversion
 
-Prefix `https:` to `//` URLs in `convert_ddgs_result`, matching the existing DuckDuckGo HTML parser
-rule. Rejected: accepting arbitrary protocol-relative URLs in `ProviderURLResolver` (widens accepted
-input), normalizing during fusion (too late for validation/resolution).
+Reuse `_preserve_ddg_redirect` in `convert_ddgs_result` so both DuckDuckGo and DDGS paths share one
+`https:` normalization rule. Rejected: accepting arbitrary `//` URLs in `ProviderURLResolver`
+(widens accepted input), normalizing during fusion (too late for validation/resolution).
 
-### D3 · One more retry attempt with the existing backoff
+### D3 · Keep the two-attempt retry policy
 
-Raise `RETRY_MAX_ATTEMPTS` from 2 to 3 while keeping base 0.5 s exponential backoff capped at 5 s,
-`Retry-After` override and deadline check. Rejected: a longer base delay (risks the 10 s engine
-deadline), a process-wide DuckDuckGo cooldown or circuit breaker (new shared state outside this
-issue), switching GET to POST (both still returned 202 in live probes).
+Leave `RETRY_MAX_ATTEMPTS` at 2 per ADR-0005; document sustained DuckDuckGo 202 as upstream
+throttling and DDGS internal throttling as an `empty` outcome. Rejected: a third attempt (live 202s
+already recovered on attempt 2; sustained 202 persisted, a third attempt adds up to 50% more
+outbound requests and would require a superseding ADR without evidence of benefit). Details:
+notes.md#d3
 
 ## Assumptions
 
-- `startpage` and `yahoo` are valid `ddgs` 9.16.1 text backends returning direct URLs, verified from
-  the installed engine registry and live probes; they can still throttle, and fallback/partial
-  diagnostics apply.
-- `DDGS_BACKEND` values remain `ddgs` comma-delimited backend strings; an unset or blank value means
-  the safe default.
-- Protocol-relative wrapper URLs are expected to be HTTPS provider links.
-- The default 10 s engine deadline leaves room for three attempts with 0.5 s and 1.0 s backoff.
+- `startpage` is a valid ddgs 9.16.1 text backend returning direct URLs; live probes passed row
+  validation. It can still throttle; ddgs then reports `"No results found."`, which `DdgsEngine`
+  maps to `empty`. Only the other primaries and the below-limit Brave fallback cover that case.
+- `startpage` is registered for text only; non-web sources keep the existing `auto` selection.
+- Blank/whitespace `DDGS_BACKEND` is treated like unset; pydantic-settings gives `""` for an empty
+  environment value rather than `None`.
+- Protocol-relative wrappers are expected to be HTTPS provider links.
+- Existing resolver tests already verify guarded unwrapping of absolute `https://duckduckgo.com/l/`
+  URLs, so only conversion needs new coverage.
 
 ## Risks
 
-- Scraped backends throttle or Yahoo rows merge titles → results can be partial/reduced; the Brave
-  browser fallback remains and the limitation is documented.
-- One extra attempt adds one engine call and up to ~1.5 s latency → only retryable failures, bounded
-  by the existing deadline; timeout is never retried.
-- Users who relied on `auto` lose automatic engine selection unless they override → explicit
-  override is preserved and documented.
-- Tests expecting two attempts invert → update named retry tests and add third-attempt coverage.
+- `startpage` throttles or blocks → DDGS appears `empty` (not retried) and other primaries/fallback
+  carry the search; documented, and users can set explicit `DDGS_BACKEND` or `BRAVE_API_KEY`.
+- Explicit `DDGS_BACKEND=auto` or `startpage,yahoo` users can still hit Brave wrappers or Yahoo
+  merged titles → limitation documented; default avoids both.
+- Users relying on automatic engine selection lose it unless they set `DDGS_BACKEND` → explicit
+  override preserved and documented.
+- Existing tests may expect the old default; named tests in notes.md#tests must be updated, and no
+  retry tests change because the attempt cap is unchanged.
 
 ## Rollout & rollback
 
-No schema, migration or version bump. Ship on the feature branch and PR; rebuild local/pinned images
-after merge. Rollback: revert the PR or set `DDGS_BACKEND=auto` to restore previous backend
-selection; the tool contract is unchanged.
+No schema, migration or version bump. Ship on the feature branch and PR; after merge rebuild
+local/pinned images to pick up the defaults (merging moves `:main`/`:latest` per ADR-0002). Monitor
+engine outcome logs for `DDGS empty` after deploy. Full rollback: revert the PR and redeploy the
+previous image. Setting `DDGS_BACKEND=auto` is only a partial rollback of backend selection; it does
+not revert URL normalization or docs.
 
 ## Open questions
 
@@ -155,8 +170,7 @@ selection; the tool contract is unchanged.
 
 ## Impact
 
-- Packages / directories: `config.py`, `features/web_search/engines.py`,
-  `features/web_search/service.py`, `tests/test_engines.py`, `tests/test_search_reliability.py`,
+- Packages / directories: `config.py`, `features/web_search/engines.py`, `tests/test_engines.py`,
   `tests/test_service.py` as needed, `README.md`, `.env.example`, `CHANGELOG.md`,
   `docs/decision-log.md`, `docs/demos/2026-12-19-search-engine-recovery/`.
 - Data: none.
@@ -164,19 +178,16 @@ selection; the tool contract is unchanged.
 
 ## Links
 
-- [Issue #35](https://github.com/geosp/mcp-mixsearch/issues/35) — reported DDGS wrapper drops and
-  DuckDuckGo 202 throttling.
+- [Issue #35](https://github.com/geosp/mcp-mixsearch/issues/35) — reported DDGS wrapper drops and DuckDuckGo 202 throttling.
 - [Notes](notes.md) — log and live-probe evidence plus decision details.
-- Previous plan `docs/plans/2026-12-18-search-reliability-integrity` — added guarded resolution,
-  retries and diagnostics; its notes hold the upstream `ddgs` issue draft.
-- [ADR-0005](docs/adrs/0005-search-reliability-diagnostics-and-url-integrity.md) — current search
-  reliability contract, unchanged.
+- Previous plan `docs/plans/2026-12-18-search-reliability-integrity` — added guarded resolution, retries and diagnostics; its notes hold the upstream `ddgs` issue draft.
+- [ADR-0005](docs/adrs/0005-search-reliability-diagnostics-and-url-integrity.md) — current search reliability contract, unchanged.
 
 ## Phases
 
 | Phase | Title | Status | Tasks |
 | --- | --- | --- | --- |
-| 01 | Safe DDGS defaults, wrapper normalization and 202 retries | draft | 0/5 |
+| 01 | Safe DDGS defaults and wrapper normalization | draft | 0/4 |
 
 ## Decision log
 
