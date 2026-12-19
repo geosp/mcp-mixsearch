@@ -1,9 +1,9 @@
 ---
 phase: 1
 title: Safe DDGS defaults and wrapper normalization
-status: draft
-branch: null
-base: null
+status: in-progress
+branch: feat/35-search-engine-recovery
+base: b9421478e020c186419853ab7bb9a6c2ea08dfb0
 delivers: [R1, R2, R3]
 design_review: { status: passed, rounds: 1, last: 2026-12-19 }
 impl_review: { status: none, rounds: 0, last: null }

@@ -27,3 +27,6 @@ All Major findings fixed; no owner acceptance/deferral needed. Design review sta
 
 ## 2026-12-19 · approved · plan
 Approved: plan and phase 01 (design review passed).
+
+## 2026-12-19 · started · phase 01
+Branch: `feat/35-search-engine-recovery`, base `b9421478e020c186419853ab7bb9a6c2ea08dfb0`.

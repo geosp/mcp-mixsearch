@@ -1,6 +1,6 @@
 ---
 title: Recover web search from DDGS wrapper links and DuckDuckGo throttling
-status: approved
+status: in-progress
 created: 2026-12-19
 updated: 2026-12-19
 risk: standard
