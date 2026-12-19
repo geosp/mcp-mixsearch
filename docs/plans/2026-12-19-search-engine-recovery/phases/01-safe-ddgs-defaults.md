@@ -38,7 +38,7 @@ limits.
 
 ### 2. Verification and close
 
-- [ ] 1.4 Run the project checks and a live HTTP MCP check after building the branch image; record
+- [x] 1.4 Run the project checks and a live HTTP MCP check after building the branch image; record
   safe observations in `docs/demos/2026-12-19-search-engine-recovery/README.md` with all six fields
   from `docs/demos/README.md` (Result, Machine, Versions, Who ran it, Commands, Observations) and the
   PR link (R1, R2; manual check required for live search behavior). Verify: checks pass, live search
