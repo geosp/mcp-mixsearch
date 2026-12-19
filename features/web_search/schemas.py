@@ -14,13 +14,18 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .models import (
     EXTRACTION_ERROR_MESSAGES,
+    EngineErrorCode,
     EngineRole,
     EngineStatus,
     ExtractionErrorCode,
     ExtractionStatus,
+    FallbackDecision,
+    FallbackReason,
+    FallbackStatus,
     SearchStatus,
     utc_now_iso,
 )
+from .observability import current_request_id, new_request_id
 
 
 class EngineOutcomeItem(BaseModel):
@@ -30,6 +35,55 @@ class EngineOutcomeItem(BaseModel):
     role: EngineRole
     status: EngineStatus
     result_count: int = Field(ge=0)
+    error_code: Optional[EngineErrorCode]
+    retryable: bool
+    upstream_status: Optional[int]
+
+    @model_validator(mode="after")
+    def _consistent_outcome(self) -> "EngineOutcomeItem":
+        if self.upstream_status is not None and not (100 <= self.upstream_status <= 599):
+            raise ValueError("upstream_status must be a valid HTTP status or null")
+        if self.status in ("success", "empty", "unsupported"):
+            if self.error_code is not None or self.retryable or self.upstream_status is not None:
+                raise ValueError(
+                    f"{self.status} outcome requires null error_code/upstream_status and retryable=false"
+                )
+        elif self.status == "timeout":
+            if self.error_code != "timeout" or self.retryable:
+                raise ValueError("timeout requires error_code='timeout' and retryable=false")
+        elif self.status == "error":
+            if self.error_code is None:
+                raise ValueError("error outcome requires an error_code")
+            if self.error_code in ("timeout", "blocked", "unexpected_response", "invalid_result"):
+                if self.retryable:
+                    raise ValueError(f"{self.error_code} must not be retryable")
+        return self
+
+
+class FallbackDecisionItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engine: Optional[str]
+    status: FallbackStatus
+    reason: FallbackReason
+
+    @model_validator(mode="after")
+    def _consistent_decision(self) -> "FallbackDecisionItem":
+        allowed = {
+            "not_configured": {"no_fallback_engine"},
+            "not_eligible": {"fallback_unsupported_source", "source_not_web"},
+            "not_needed": {"results_at_limit"},
+            "attempted": {"results_below_limit"},
+        }
+        if self.reason not in allowed[self.status]:
+            raise ValueError(
+                f"fallback reason {self.reason!r} is inconsistent with status {self.status!r}"
+            )
+        if self.status == "not_configured" and self.engine is not None:
+            raise ValueError("not_configured fallback requires engine=null")
+        if self.status != "not_configured" and self.engine is None:
+            raise ValueError(f"{self.status} fallback requires a configured engine name")
+        return self
 
 
 class SearchResultItem(BaseModel):
@@ -111,6 +165,8 @@ class SearchResponse(BaseModel):
     total_results: int
     status: SearchStatus
     engine_outcomes: List[EngineOutcomeItem]
+    fallback: FallbackDecisionItem
+    request_id: str
 
     @model_validator(mode="after")
     def _consistent_status(self) -> "SearchResponse":
@@ -137,6 +193,8 @@ class SummaryResponse(BaseModel):
     total_results: int
     status: SearchStatus
     engine_outcomes: List[EngineOutcomeItem]
+    fallback: FallbackDecisionItem
+    request_id: str
 
     @model_validator(mode="after")
     def _consistent_status(self) -> "SummaryResponse":
@@ -150,6 +208,7 @@ class PageContent(BaseModel):
     url: str
     content: str
     word_count: int
+    request_id: str
     retrieved_at: str
 
 
@@ -162,7 +221,18 @@ def _build_outcomes(data: Dict[str, Any]) -> List[EngineOutcomeItem]:
     return [EngineOutcomeItem.model_validate(item) for item in data["engine_outcomes"]]
 
 
-def build_search_response(data: Dict[str, Any]) -> SearchResponse:
+def _build_fallback(data: Dict[str, Any]) -> FallbackDecisionItem:
+    raw = data["fallback"]
+    if isinstance(raw, FallbackDecision):
+        raw = raw.to_dict()
+    return FallbackDecisionItem.model_validate(raw)
+
+
+def _resolve_request_id(data: Dict[str, Any], request_id: Optional[str]) -> str:
+    return request_id or data.get("request_id") or current_request_id() or new_request_id()
+
+
+def build_search_response(data: Dict[str, Any], request_id: Optional[str] = None) -> SearchResponse:
     """Build the full search boundary model from a service ``search_and_extract`` dict."""
     retrieved_at = utc_now_iso()
     items = [
@@ -188,11 +258,14 @@ def build_search_response(data: Dict[str, Any]) -> SearchResponse:
         total_results=data["total_results"],
         status=data["status"],
         engine_outcomes=_build_outcomes(data),
+        fallback=_build_fallback(data),
+        request_id=_resolve_request_id(data, request_id),
     )
 
 
-def build_summary_response(data: Dict[str, Any]) -> SummaryResponse:
-    """Build the summary boundary model from a service ``search_summaries`` dict."""
+def build_summary_response(
+    data: Dict[str, Any], request_id: Optional[str] = None
+) -> SummaryResponse:
     retrieved_at = utc_now_iso()
     items = [
         SummaryItem(
@@ -211,26 +284,34 @@ def build_summary_response(data: Dict[str, Any]) -> SummaryResponse:
         total_results=data["total_results"],
         status=data["status"],
         engine_outcomes=_build_outcomes(data),
+        fallback=_build_fallback(data),
+        request_id=_resolve_request_id(data, request_id),
     )
 
 
-def build_page_content(url: str, content: str) -> PageContent:
-    """Build the single-page boundary model."""
+def build_page_content(url: str, content: str, request_id: Optional[str] = None) -> PageContent:
     return PageContent(
         url=url,
         content=content,
         word_count=len(content.split()),
+        request_id=request_id or current_request_id() or new_request_id(),
         retrieved_at=utc_now_iso(),
     )
 
 
-def error_envelope(code: str, message: str, details: Optional[Dict[str, Any]] = None) -> ToolResult:
+def error_envelope(
+    code: str,
+    message: str,
+    details: Optional[Dict[str, Any]] = None,
+    *,
+    text: Optional[str] = None,
+) -> ToolResult:
     """A tool failure: human-readable content plus the structured error the client branches on."""
     error: Dict[str, Any] = {"code": code, "message": message}
     if details is not None:
         error["details"] = details
     return ToolResult(
-        content=[TextContent(type="text", text=message)],
+        content=[TextContent(type="text", text=text or message)],
         structured_content={"error": error},
         is_error=True,
     )

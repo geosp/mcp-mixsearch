@@ -22,8 +22,22 @@ class FakeService:
             "total_results": 2,
             "status": "success",
             "engine_outcomes": [
-                {"engine": "BraveAPI", "role": "primary", "status": "success", "result_count": 2}
+                {
+                    "engine": "BraveAPI",
+                    "role": "primary",
+                    "status": "success",
+                    "result_count": 2,
+                    "error_code": None,
+                    "retryable": False,
+                    "upstream_status": None,
+                }
             ],
+            "fallback": {
+                "engine": None,
+                "status": "not_configured",
+                "reason": "no_fallback_engine",
+            },
+            "request_id": "fake-request-id",
             "results": [
                 {
                     "title": "Good",
@@ -55,8 +69,22 @@ class FakeService:
             "total_results": 2,
             "status": "success",
             "engine_outcomes": [
-                {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 2}
+                {
+                    "engine": "DDGS",
+                    "role": "primary",
+                    "status": "success",
+                    "result_count": 2,
+                    "error_code": None,
+                    "retryable": False,
+                    "upstream_status": None,
+                }
             ],
+            "fallback": {
+                "engine": None,
+                "status": "not_configured",
+                "reason": "no_fallback_engine",
+            },
+            "request_id": "fake-request-id",
             "results": [
                 {
                     "title": "Summary",
@@ -124,6 +152,7 @@ async def test_full_web_search_formats_results_and_errors(client, service):
         "full_web_search", {"query": "q", "limit": 50, "recency_days": 7}
     )
 
+    request_id = result.structured_content["request_id"]
     assert result.content[0].text == (
         "Search completed for 'q' with 2 results:\n\n"
         "**1. Good**\n"
@@ -137,6 +166,11 @@ async def test_full_web_search_formats_results_and_errors(client, service):
         "Description: B\n"
         "\n**Content Extraction Failed:** Content extraction timed out\n"
         "\n---\n\n"
+        f"Status: success\n"
+        "Engine outcomes:\n"
+        "- BraveAPI (primary): success, results=2, retryable=false\n"
+        "Fallback: none (not_configured: no_fallback_engine)\n"
+        f"Request ID: {request_id}\n"
     )
 
     filters = service.calls[0][2]
@@ -155,6 +189,7 @@ async def test_summaries_top_n_and_filters(client, service):
         },
     )
 
+    request_id = result.structured_content["request_id"]
     assert result.content[0].text == (
         "Search summaries for 'q' with 2 results:\n\n"
         "**1. Summary**\n"
@@ -166,6 +201,11 @@ async def test_summaries_top_n_and_filters(client, service):
         "URL: https://n.example\n"
         "Description: N\n"
         "\n---\n\n"
+        "Status: success\n"
+        "Engine outcomes:\n"
+        "- DDGS (primary): success, results=2, retryable=false\n"
+        "Fallback: none (not_configured: no_fallback_engine)\n"
+        f"Request ID: {request_id}\n"
     )
     filters = service.calls[0][2]
     assert (filters.limit, filters.source, filters.country, filters.language) == (

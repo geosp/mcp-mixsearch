@@ -12,17 +12,31 @@ import html
 import logging
 import re
 from typing import Any, Callable, Dict, List, Protocol
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
 from ddgs import DDGS
+from ddgs.exceptions import (
+    DDGSException,
+    RatelimitException,
+)
+from ddgs.exceptions import (
+    TimeoutException as DdgsTimeoutException,
+)
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from .block_markers import (
+    SEARCH_ENGINE_BLOCKED_SELECTORS,
+    page_text_looks_blocked,
+)
 from .browser import BrowserManager
 from .filters import SearchFilters
 from .models import (
     SearchEngineBlockedError,
+    SearchEngineExecutionError,
+    SearchEngineRateLimitError,
+    SearchEngineTimeoutError,
     SearchEngineUnexpectedResponseError,
     SearchResult,
     utc_now_iso,
@@ -32,26 +46,6 @@ logger = logging.getLogger(__name__)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 
-BLOCKED_PAGE_PHRASES = (
-    "verify you are human",
-    "are you a robot",
-    "unusual traffic",
-    "bot detection",
-    "access denied",
-    "complete the captcha",
-    "enable javascript and cookies",
-)
-BLOCKED_PAGE_SELECTORS = (
-    "#anomaly-form",
-    ".anomaly-modal",
-    ".anomaly-form",
-    ".captcha",
-    "#captcha",
-    "[class*='anomaly']",
-    "[class*='captcha']",
-    "[id*='anomaly']",
-    "[id*='captcha']",
-)
 NO_RESULTS_PAGE_PHRASES = (
     "no results",
     "no results found",
@@ -69,8 +63,7 @@ NO_RESULTS_SELECTORS = (
 
 
 def _page_has_blocked_text(page_text: str) -> bool:
-    lower = page_text.lower()
-    return any(phrase in lower for phrase in BLOCKED_PAGE_PHRASES)
+    return page_text_looks_blocked(page_text)
 
 
 def _page_has_no_results_text(page_text: str) -> bool:
@@ -126,9 +119,41 @@ class BraveApiEngine:
             headers={"Accept": "application/json", "X-Subscription-Token": self._api_key},
         )
         response.raise_for_status()
-        data = response.json()
-
-        items = data.get("results", []) if is_news else data.get("web", {}).get("results", [])
+        try:
+            data = response.json()
+        except (ValueError, TypeError) as exc:
+            raise SearchEngineUnexpectedResponseError(
+                "brave api returned malformed json", upstream_status=response.status_code
+            ) from exc
+        if not isinstance(data, dict):
+            raise SearchEngineUnexpectedResponseError(
+                "brave api returned an unexpected payload", upstream_status=response.status_code
+            )
+        if is_news:
+            raw_items = data.get("results", [])
+        else:
+            web = data.get("web", {})
+            if web is None:
+                web = {}
+            if not isinstance(web, dict):
+                raise SearchEngineUnexpectedResponseError(
+                    "brave api returned an unexpected web payload",
+                    upstream_status=response.status_code,
+                )
+            raw_items = web.get("results", [])
+        if not isinstance(raw_items, list) or any(not isinstance(item, dict) for item in raw_items):
+            raise SearchEngineUnexpectedResponseError(
+                "brave api returned malformed items", upstream_status=response.status_code
+            )
+        for item in raw_items:
+            for key in ("title", "url", "description", "age"):
+                value = item.get(key)
+                if value is not None and not isinstance(value, str):
+                    raise SearchEngineUnexpectedResponseError(
+                        "brave api result field has an invalid type",
+                        upstream_status=response.status_code,
+                    )
+        items = raw_items
         return [
             SearchResult(
                 title=strip_tags(item.get("title", "")),
@@ -142,7 +167,17 @@ class BraveApiEngine:
 
 
 def convert_ddgs_result(item: Dict[str, Any], method: str) -> SearchResult:
-    """Convert a ddgs result dict to a SearchResult; the fields differ per method"""
+    """Convert a ddgs result dict to a SearchResult; the fields differ per method."""
+    field_map = {
+        "news": ("title", "url", "body", "date"),
+        "images": ("title", "url", "source", "image"),
+        "videos": ("title", "content", "description", "published"),
+    }
+    expected = field_map.get(method, ("title", "href", "body"))
+    for key in expected:
+        value = item.get(key)
+        if value is not None and not isinstance(value, str):
+            raise SearchEngineUnexpectedResponseError("ddgs result field has an invalid type")
     title = item.get("title", "")
     if method == "news":
         return SearchResult(
@@ -157,7 +192,10 @@ def convert_ddgs_result(item: Dict[str, Any], method: str) -> SearchResult:
         return SearchResult(title=title, url=item.get("url", ""), description=description)
     if method == "videos":
         return SearchResult(
-            title=title, url=item.get("content", ""), description=item.get("description", "")
+            title=title,
+            url=item.get("content", ""),
+            description=item.get("description", ""),
+            published_date=item.get("published") or None,
         )
     return SearchResult(title=title, url=item.get("href", ""), description=item.get("body", ""))
 
@@ -185,7 +223,27 @@ class DdgsEngine:
         def run() -> List[Dict[str, Any]]:
             return list(getattr(self._ddgs_factory(), method)(query, **kwargs))
 
-        raw_results = await asyncio.to_thread(run)
+        try:
+            raw_results = await asyncio.to_thread(run)
+        except DdgsTimeoutException as exc:
+            raise SearchEngineTimeoutError("ddgs request timed out") from exc
+        except RatelimitException as exc:
+            raise SearchEngineRateLimitError("ddgs rate limited") from exc
+        except DDGSException as exc:
+            if str(exc).strip() == "No results found.":
+                return []
+            inner = exc.args[0] if exc.args else None
+            if isinstance(inner, DdgsTimeoutException):
+                raise SearchEngineTimeoutError("ddgs request timed out") from exc
+            if isinstance(inner, RatelimitException):
+                raise SearchEngineRateLimitError("ddgs rate limited") from exc
+            if isinstance(inner, httpx.HTTPStatusError) and inner.response.status_code == 429:
+                raise SearchEngineRateLimitError("ddgs rate limited", upstream_status=429) from exc
+            raise SearchEngineExecutionError("ddgs execution failed") from exc
+        if not isinstance(raw_results, list) or any(
+            not isinstance(item, dict) for item in raw_results
+        ):
+            raise SearchEngineUnexpectedResponseError("ddgs returned malformed result rows")
         return [convert_ddgs_result(item, method) for item in raw_results]
 
 
@@ -278,13 +336,10 @@ class BraveBrowserEngine:
         return _classify_empty_page(body_text, blocked_dom=bool(blocked))
 
 
-def unwrap_ddg_redirect(href: str) -> str:
-    """Return the target of a DuckDuckGo //duckduckgo.com/l/?uddg=... redirect link"""
-    parts = urlsplit(href)
-    if parts.path.startswith("/l/"):
-        target = parse_qs(parts.query).get("uddg")
-        if target:
-            return target[0]
+def _preserve_ddg_redirect(href: str) -> str:
+    """Keep DuckDuckGo redirect URLs intact for centralized resolver validation."""
+    if href.startswith("//"):
+        return "https:" + href
     return href
 
 
@@ -305,7 +360,7 @@ def parse_ddg_html(page: str, limit: int) -> List[SearchResult]:
             results.append(
                 SearchResult(
                     title=title_el.get_text().strip(),
-                    url=unwrap_ddg_redirect(str(title_el["href"])),
+                    url=_preserve_ddg_redirect(str(title_el["href"])),
                     description=snippet_el.get_text().strip(),
                 )
             )
@@ -315,7 +370,7 @@ def parse_ddg_html(page: str, limit: int) -> List[SearchResult]:
         return results
 
     page_text = soup.get_text(" ", strip=True)
-    blocked_dom = bool(soup.select(", ".join(BLOCKED_PAGE_SELECTORS)))
+    blocked_dom = bool(soup.select(", ".join(SEARCH_ENGINE_BLOCKED_SELECTORS)))
     no_results_dom = bool(soup.select(", ".join(NO_RESULTS_SELECTORS)))
     if result_nodes and not no_results_dom and not blocked_dom:
         if _page_has_blocked_text(page_text):
@@ -347,8 +402,13 @@ class DuckDuckGoHtmlEngine:
             headers={"User-Agent": self._user_agent()},
         )
         response.raise_for_status()
+        if response.status_code == 202:
+            raise SearchEngineRateLimitError(
+                "search engine returned a throttled response", upstream_status=202
+            )
         if response.status_code != 200:
             raise SearchEngineUnexpectedResponseError(
-                "search engine returned an unexpected HTTP status"
+                "search engine returned an unexpected HTTP status",
+                upstream_status=response.status_code,
             )
         return parse_ddg_html(response.text, filters.limit)

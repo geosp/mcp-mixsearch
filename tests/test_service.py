@@ -142,8 +142,24 @@ async def test_all_applicable_engines_failing_raises_search_execution_error(guar
     exc = exc_info.value
     assert exc.reason == "all_engines_failed"
     assert [o.to_dict() for o in exc.outcomes] == [
-        {"engine": "a", "role": "primary", "status": "error", "result_count": 0},
-        {"engine": "b", "role": "primary", "status": "error", "result_count": 0},
+        {
+            "engine": "a",
+            "role": "primary",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "execution_failed",
+            "retryable": True,
+            "upstream_status": None,
+        },
+        {
+            "engine": "b",
+            "role": "primary",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "execution_failed",
+            "retryable": True,
+            "upstream_status": None,
+        },
     ]
     assert "secret" not in str(exc)
 
@@ -190,8 +206,24 @@ async def test_unsupported_engine_is_recorded_without_being_called(guard):
     assert engine.calls == 0
     assert summaries["status"] == "empty"
     assert summaries["engine_outcomes"] == [
-        {"engine": "webonly", "role": "primary", "status": "unsupported", "result_count": 0},
-        {"engine": "image", "role": "primary", "status": "empty", "result_count": 0},
+        {
+            "engine": "webonly",
+            "role": "primary",
+            "status": "unsupported",
+            "result_count": 0,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        },
+        {
+            "engine": "image",
+            "role": "primary",
+            "status": "empty",
+            "result_count": 0,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        },
     ]
 
 
@@ -219,6 +251,9 @@ async def test_fallback_success_after_primary_failures_is_partial(guard):
         "role": "fallback",
         "status": "success",
         "result_count": 1,
+        "error_code": None,
+        "retryable": False,
+        "upstream_status": None,
     }
 
 
@@ -242,7 +277,15 @@ async def test_results_are_limited(guard):
     assert summaries["total_results"] == 3
     assert summaries["status"] == "success"
     assert summaries["engine_outcomes"] == [
-        {"engine": "many", "role": "primary", "status": "success", "result_count": 8}
+        {
+            "engine": "many",
+            "role": "primary",
+            "status": "success",
+            "result_count": 8,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        }
     ]
 
 
@@ -301,12 +344,12 @@ async def test_every_engine_gets_the_same_filters(guard):
 
 
 async def test_search_and_extract_results_include_engines(guard):
-    engine = FakeEngine("cheap", [result("a", url="http://intranet.internal/x")])
+    engine = FakeEngine("cheap", [result("a", url="https://example.com/x")])
     response = await make_service(guard, [engine]).search_and_extract("q", SearchFilters(limit=1))
     assert response["results"][0]["engines"] == ["cheap"]
 
 
-async def test_search_and_extract_marks_blocked_urls_as_errors(guard):
+async def test_private_result_urls_are_rejected_before_advertising(guard):
     article = (
         "<html><body><article><p>"
         + "Readable python content. " * 30
@@ -320,19 +363,17 @@ async def test_search_and_extract_marks_blocked_urls_as_errors(guard):
         ],
     )
     service = make_service(
-        guard, [engine], handler=lambda request: httpx.Response(200, text=article)
+        guard,
+        [engine],
+        handler=lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text=article
+        ),
     )
 
     response = await service.search_and_extract("python", SearchFilters())
-
-    good, blocked = response["results"]
-    assert good["fetch_status"] == "success" and "Readable python content" in good["full_content"]
-    assert good["word_count"] > 0
-    assert blocked["fetch_status"] == "error"
-    assert blocked["error_code"] == "url_not_allowed"
-    assert blocked["error"] == "URL is not allowed by the safety policy"
-    assert "not a public address" not in str(blocked)
-    assert blocked["full_content"] == ""
+    assert [item["title"] for item in response["results"]] == ["python good"]
+    assert response["engine_outcomes"][0]["result_count"] == 1
+    assert "intranet.internal" not in str(response)
 
 
 async def test_include_content_false_reports_not_requested_extraction(guard):
@@ -356,7 +397,9 @@ async def test_empty_extraction_is_reported_as_empty(guard):
     service = make_service(
         guard,
         [engine],
-        handler=lambda request: httpx.Response(200, text="<html><body></body></html>"),
+        handler=lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text="<html><body></body></html>"
+        ),
         browser=FakeBrowser(FakePage(evaluate_result="")),
     )
     response = await service.search_and_extract("python", SearchFilters())
@@ -370,11 +413,19 @@ async def test_empty_extraction_is_reported_as_empty(guard):
 
 
 async def test_extraction_logs_redact_exception_message(guard, caplog):
-    engine = FakeEngine("engine", [result("blocked", url="http://intranet.internal/x")])
+    engine = FakeEngine("engine", [result("blocked", url="https://example.com/redirect")])
     caplog.set_level(logging.WARNING)
-    await make_service(guard, [engine]).search_and_extract("q", SearchFilters())
+    service = make_service(
+        guard,
+        [engine],
+        handler=lambda request: httpx.Response(
+            302, headers={"Location": "http://intranet.internal/secret"}
+        ),
+    )
+    await service.search_and_extract("q", SearchFilters())
     assert "UnsafeURLError" in caplog.text
     assert "not a public address" not in caplog.text
+    assert "intranet.internal" not in caplog.text
 
 
 async def test_extract_single_page_applies_configured_max_length(guard):
@@ -383,7 +434,13 @@ async def test_extract_single_page_applies_configured_max_length(guard):
         + "Readable content here. " * 100
         + "</p></article></body></html>"
     )
-    service = make_service(guard, [], handler=lambda request: httpx.Response(200, text=article))
+    service = make_service(
+        guard,
+        [],
+        handler=lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text=article
+        ),
+    )
     service.max_content_length = 100
 
     content = await service.extract_single_page("https://example.com/")
@@ -481,10 +538,42 @@ async def test_three_primaries_plus_attempted_fallback_preserves_ordered_outcome
     assert summaries["status"] == "partial"
     assert [r["title"] for r in summaries["results"]] == ["A", "F"]
     assert summaries["engine_outcomes"] == [
-        {"engine": "one", "role": "primary", "status": "success", "result_count": 1},
-        {"engine": "two", "role": "primary", "status": "empty", "result_count": 0},
-        {"engine": "three", "role": "primary", "status": "error", "result_count": 0},
-        {"engine": "Brave", "role": "fallback", "status": "success", "result_count": 1},
+        {
+            "engine": "one",
+            "role": "primary",
+            "status": "success",
+            "result_count": 1,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        },
+        {
+            "engine": "two",
+            "role": "primary",
+            "status": "empty",
+            "result_count": 0,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        },
+        {
+            "engine": "three",
+            "role": "primary",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "execution_failed",
+            "retryable": True,
+            "upstream_status": None,
+        },
+        {
+            "engine": "Brave",
+            "role": "fallback",
+            "status": "success",
+            "result_count": 1,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        },
     ]
 
 
@@ -500,7 +589,15 @@ async def test_test_engine_without_declared_sources_supports_every_source(guard)
     )
     assert summaries["status"] == "success"
     assert summaries["engine_outcomes"] == [
-        {"engine": "bare", "role": "primary", "status": "success", "result_count": 1}
+        {
+            "engine": "bare",
+            "role": "primary",
+            "status": "success",
+            "result_count": 1,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        }
     ]
 
 
@@ -533,7 +630,9 @@ async def test_info_logs_do_not_include_raw_query_or_url(guard, caplog):
     service = make_service(
         guard,
         [engine],
-        handler=lambda request: httpx.Response(200, text=article),
+        handler=lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text=article
+        ),
     )
     await service.search_and_extract("SECRET-QUERY-VALUE", SearchFilters(), include_content=False)
     await service.extract_single_page("https://example.com/path?token=SECRET-URL-VALUE")
@@ -541,14 +640,23 @@ async def test_info_logs_do_not_include_raw_query_or_url(guard, caplog):
     assert "SECRET-URL-VALUE" not in caplog.text
 
 
-async def test_only_missing_url_rows_report_success_outcome_and_empty_status(guard):
-    engines = [FakeEngine("bad", [SearchResult(title="no url", url=None, description="")])]
-    summaries = await make_service(guard, engines).search_summaries("q", SearchFilters())
-    assert summaries["status"] == "empty"
-    assert summaries["results"] == []
-    assert summaries["engine_outcomes"] == [
-        {"engine": "bad", "role": "primary", "status": "success", "result_count": 1}
+async def test_only_missing_url_rows_are_rejected_with_invalid_result(guard):
+    engines = [
+        FakeEngine("bad", [SearchResult(title="no url", url=None, description="")]),
+        FakeEngine("good", [result("kept")]),
     ]
+    summaries = await make_service(guard, engines).search_summaries("q", SearchFilters())
+    assert summaries["status"] == "partial"
+    assert [r["title"] for r in summaries["results"]] == ["kept"]
+    assert summaries["engine_outcomes"][0] == {
+        "engine": "bad",
+        "role": "primary",
+        "status": "error",
+        "result_count": 0,
+        "error_code": "invalid_result",
+        "retryable": False,
+        "upstream_status": None,
+    }
 
 
 async def test_all_failing_primaries_and_fallback_keep_fallback_outcome(guard):
@@ -560,8 +668,24 @@ async def test_all_failing_primaries_and_fallback_keep_fallback_outcome(guard):
         )
     assert exc_info.value.reason == "all_engines_failed"
     assert [o.to_dict() for o in exc_info.value.outcomes] == [
-        {"engine": "primary", "role": "primary", "status": "error", "result_count": 0},
-        {"engine": "Brave", "role": "fallback", "status": "error", "result_count": 0},
+        {
+            "engine": "primary",
+            "role": "primary",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "execution_failed",
+            "retryable": True,
+            "upstream_status": None,
+        },
+        {
+            "engine": "Brave",
+            "role": "fallback",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "execution_failed",
+            "retryable": True,
+            "upstream_status": None,
+        },
     ]
 
 
@@ -574,7 +698,15 @@ async def test_unsupported_fallback_is_not_attempted_or_recorded(guard):
     assert fallback.calls == 0
     assert summaries["status"] == "empty"
     assert summaries["engine_outcomes"] == [
-        {"engine": "primary", "role": "primary", "status": "empty", "result_count": 0}
+        {
+            "engine": "primary",
+            "role": "primary",
+            "status": "empty",
+            "result_count": 0,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        }
     ]
 
 
@@ -613,7 +745,7 @@ async def test_engine_returning_non_list_is_error_outcome_not_internal_error(gua
         ("badreturn", "error"),
         ("good", "success"),
     ]
-    assert "badreturn failed: TypeError" in caplog.text
+    assert "badreturn failed: SearchEngineUnexpectedResponseError" in caplog.text
 
 
 async def test_engine_raising_timeout_error_is_error_not_provider_timeout(guard, caplog):
@@ -641,7 +773,11 @@ async def test_broken_extraction_exception_str_still_keeps_search_successful(gua
     article = "<html><body><article><p>" + "extracted words " * 30 + "</p></article></body></html>"
     engine = FakeEngine("engine", [result("python")])
     service = make_service(
-        guard, [engine], handler=lambda request: httpx.Response(200, text=article)
+        guard,
+        [engine],
+        handler=lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, text=article
+        ),
     )
     service.extractor = BrokenExtractor()
     response = await service.search_and_extract("python", SearchFilters())
@@ -674,6 +810,9 @@ async def test_unsupported_engine_first_keeps_fusion_ranking_and_provenance(guar
         "role": "primary",
         "status": "unsupported",
         "result_count": 0,
+        "error_code": None,
+        "retryable": False,
+        "upstream_status": None,
     }
 
 
