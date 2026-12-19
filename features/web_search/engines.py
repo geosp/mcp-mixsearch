@@ -11,7 +11,7 @@ import asyncio
 import html
 import logging
 import re
-from typing import Any, Callable, Dict, List, Protocol
+from typing import Any, Callable, Dict, List, Optional, Protocol
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -182,22 +182,31 @@ def convert_ddgs_result(item: Dict[str, Any], method: str) -> SearchResult:
     if method == "news":
         return SearchResult(
             title=title,
-            url=item.get("url", ""),
+            url=_preserve_ddg_redirect(item.get("url", "")),
             description=item.get("body", ""),
             timestamp=utc_now_iso(),
             published_date=item.get("date") or None,
         )
     if method == "images":
         description = " | ".join(part for part in (item.get("source"), item.get("image")) if part)
-        return SearchResult(title=title, url=item.get("url", ""), description=description)
+        return SearchResult(
+            title=title, url=_preserve_ddg_redirect(item.get("url", "")), description=description
+        )
     if method == "videos":
         return SearchResult(
             title=title,
-            url=item.get("content", ""),
+            url=_preserve_ddg_redirect(item.get("content", "")),
             description=item.get("description", ""),
             published_date=item.get("published") or None,
         )
-    return SearchResult(title=title, url=item.get("href", ""), description=item.get("body", ""))
+    return SearchResult(
+        title=title,
+        url=_preserve_ddg_redirect(item.get("href", "")),
+        description=item.get("body", ""),
+    )
+
+
+DDGS_DEFAULT_WEB_BACKEND = "startpage"
 
 
 class DdgsEngine:
@@ -206,18 +215,24 @@ class DdgsEngine:
     name = "DDGS"
     supported_sources = frozenset({"web", "news", "images", "videos"})
 
-    def __init__(self, backend: str = "auto", ddgs_factory: Callable[[], Any] = DDGS):
+    def __init__(self, backend: Optional[str] = None, ddgs_factory: Callable[[], Any] = DDGS):
         """
         Args:
-            backend: ddgs backend(s), e.g. "auto" or "duckduckgo,bing"
+            backend: ddgs backend(s); None/blank uses startpage for web and auto otherwise
             ddgs_factory: Creates the DDGS client, for tests
         """
         self._backend = backend
         self._ddgs_factory = ddgs_factory
 
+    def _resolve_backend(self, source: str) -> str:
+        backend = (self._backend or "").strip()
+        if backend:
+            return backend
+        return DDGS_DEFAULT_WEB_BACKEND if source == "web" else "auto"
+
     async def search(self, query: str, filters: SearchFilters) -> List[SearchResult]:
         method = "text" if filters.source == "web" else filters.source
-        kwargs = filters.ddgs_kwargs(self._backend)
+        kwargs = filters.ddgs_kwargs(self._resolve_backend(filters.source))
         logger.info("DDGS %s search requested", method)
 
         def run() -> List[Dict[str, Any]]:
@@ -337,8 +352,8 @@ class BraveBrowserEngine:
 
 
 def _preserve_ddg_redirect(href: str) -> str:
-    """Keep DuckDuckGo redirect URLs intact for centralized resolver validation."""
-    if href.startswith("//"):
+    """Make protocol-relative provider redirects absolute for centralized resolver validation."""
+    if isinstance(href, str) and href.startswith("//"):
         return "https:" + href
     return href
 

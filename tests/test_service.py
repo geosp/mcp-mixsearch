@@ -494,6 +494,9 @@ def test_engine_order_depends_on_brave_api_key(guard):
     assert [e.name for e in without_key.engines] == ["DDGS", "DuckDuckGo"]
     assert [e.name for e in with_key.engines] == ["BraveAPI", "DDGS", "DuckDuckGo"]
     assert without_key.fallback_engine is not None and without_key.fallback_engine.name == "Brave"
+    assert (
+        isinstance(without_key.engines[0], DdgsEngine) and without_key.engines[0]._backend is None
+    )
     assert isinstance(with_key.engines[0], BraveApiEngine)
     assert isinstance(with_key.engines[1], DdgsEngine) and with_key.engines[1]._backend == "bing"
 
@@ -506,6 +509,11 @@ def test_engine_timeout_from_environment(monkeypatch):
     monkeypatch.setenv("ENGINE_TIMEOUT_SECONDS", "2")
     assert WebSearchService().engine_timeout == 2.0
     assert WebSearchConfig().engine_timeout_seconds == 2.0
+
+
+def test_ddgs_backend_defaults_to_unset(monkeypatch):
+    monkeypatch.delenv("DDGS_BACKEND", raising=False)
+    assert WebSearchConfig().ddgs_backend is None
 
 
 @pytest.mark.parametrize("env, expected", [({}, False), ({"ALLOW_PRIVATE_URLS": "true"}, True)])

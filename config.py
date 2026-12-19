@@ -34,8 +34,12 @@ class WebSearchConfig(BaseSettings):
         default=False,
         description="Allow fetching loopback, private and link-local addresses (only for trusted networks)",
     )
-    ddgs_backend: str = Field(
-        default="auto", description="ddgs backend(s), e.g. 'auto' or 'duckduckgo,bing'"
+    ddgs_backend: Optional[str] = Field(
+        default=None,
+        description=(
+            "ddgs backend override; unset or blank uses startpage for web and auto for "
+            "news/images/videos"
+        ),
     )
     engine_timeout_seconds: float = Field(
         default=10.0, gt=0, description="Seconds to wait for each search engine queried in parallel"

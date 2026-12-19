@@ -146,6 +146,32 @@ def test_convert_ddgs_result(method, item, url, description):
     assert (result.title, result.url, result.description) == ("T", url, description)
 
 
+@pytest.mark.parametrize(
+    "method, item",
+    [
+        (
+            "text",
+            {"title": "T", "href": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example", "body": "B"},
+        ),
+        (
+            "news",
+            {"title": "T", "url": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fn.example", "body": "B"},
+        ),
+        (
+            "images",
+            {"title": "T", "url": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fp.example"},
+        ),
+        (
+            "videos",
+            {"title": "T", "content": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fv.example"},
+        ),
+    ],
+)
+def test_convert_ddgs_result_normalizes_protocol_relative_urls(method, item):
+    result = convert_ddgs_result(item, method)
+    assert result.url.startswith("https://duckduckgo.com/l/?uddg=")
+
+
 def test_convert_ddgs_news_keeps_date():
     result = convert_ddgs_result({"date": "2026-10-01"}, "news")
     assert result.published_date == "2026-10-01"
@@ -168,6 +194,14 @@ class FakeDDGS:
         FakeDDGS.calls.append(("news", query, kwargs))
         return [{"title": "News", "url": "https://n.example", "body": "Body", "date": "today"}]
 
+    def images(self, query, **kwargs):
+        FakeDDGS.calls.append(("images", query, kwargs))
+        return []
+
+    def videos(self, query, **kwargs):
+        FakeDDGS.calls.append(("videos", query, kwargs))
+        return []
+
 
 async def test_ddgs_engine_passes_real_ddgs_parameters():
     FakeDDGS.calls = []
@@ -185,6 +219,37 @@ async def test_ddgs_engine_passes_real_ddgs_parameters():
     )
     assert FakeDDGS.calls[1][0] == "news"
     assert news[0].url == "https://n.example"
+
+
+@pytest.mark.parametrize("backend", [None, "", "   "])
+async def test_ddgs_engine_unset_or_blank_backend_uses_safe_defaults(backend):
+    FakeDDGS.calls = []
+    engine = DdgsEngine(backend, ddgs_factory=FakeDDGS)
+
+    await engine.search("climate", SearchFilters())
+    await engine.search("headlines", SearchFilters(source="news"))
+    await engine.search("pics", SearchFilters(source="images"))
+    await engine.search("clips", SearchFilters(source="videos"))
+
+    assert [call[2]["backend"] for call in FakeDDGS.calls] == [
+        "startpage",
+        "auto",
+        "auto",
+        "auto",
+    ]
+
+
+@pytest.mark.parametrize(
+    "source, method",
+    [("web", "text"), ("news", "news"), ("images", "images"), ("videos", "videos")],
+)
+async def test_ddgs_engine_explicit_backend_passes_through_verbatim(source, method):
+    FakeDDGS.calls = []
+    engine = DdgsEngine("startpage,yahoo", ddgs_factory=FakeDDGS)
+
+    await engine.search("q", SearchFilters(source=source))
+
+    assert FakeDDGS.calls == [(method, "q", {"max_results": 5, "backend": "startpage,yahoo"})]
 
 
 DDG_HTML = """

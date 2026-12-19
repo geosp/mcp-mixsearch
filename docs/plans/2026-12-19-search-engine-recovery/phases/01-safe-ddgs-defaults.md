@@ -22,15 +22,15 @@ limits.
 
 ### 1. Implementation and configuration
 
-- [ ] 1.1 Make `WebSearchConfig.ddgs_backend` optional (blank/whitespace treated as unset) and resolve
+- [x] 1.1 Make `WebSearchConfig.ddgs_backend` optional (blank/whitespace treated as unset) and resolve
   defaults in `DdgsEngine`: web uses `startpage`, other sources use `auto`, explicit values pass
   through verbatim (R1, D1). Verify: new tests cover unset, `""`, whitespace and explicit values for
   web/news/images/videos; update `tests/test_service.py` wiring expectations if needed.
-- [ ] 1.2 Normalize protocol-relative DDGS result URLs in `convert_ddgs_result` by reusing
+- [x] 1.2 Normalize protocol-relative DDGS result URLs in `convert_ddgs_result` by reusing
   `_preserve_ddg_redirect` for every result method (R2, D2). Verify: parameterized conversion tests
   cover `//duckduckgo.com/l/?uddg=...` and direct URLs over text/news/images/videos; existing
   resolver tests cover the normalized absolute wrapper, so add no duplicate resolver test.
-- [ ] 1.3 Update `README.md`, `.env.example` (do not ship `DDGS_BACKEND=auto` as the active example),
+- [x] 1.3 Update `README.md`, `.env.example` (do not ship `DDGS_BACKEND=auto` as the active example),
   `config.py` help text, `CHANGELOG.md` Unreleased and a `docs/decision-log.md` row (R3). Document
   optional/default/pass-through behavior, Brave `/go/v1/` url-cloak unresolvable over HTTP, DDGS
   internal throttling as `empty`, and unchanged two-attempt retry under sustained HTTP 202. Verify:

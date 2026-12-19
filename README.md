@@ -42,7 +42,8 @@ MCP_AUTH_ENABLED=false  # (--no-auth)
 BRAVE_API_KEY=your_brave_api_key_here  # optional: enables the Brave Search API engine
 MAX_CONTENT_LENGTH=500000              # default per-page content limit (characters)
 MAX_CONCURRENT_REQUESTS=5              # concurrent page extractions
-DDGS_BACKEND=auto                      # ddgs backend(s), e.g. auto or duckduckgo,bing
+# Optional DDGS override; unset or blank uses startpage for web and auto for news/images/videos
+# DDGS_BACKEND=startpage,yahoo
 ENGINE_TIMEOUT_SECONDS=10              # per-engine timeout for the engines queried in parallel
 ALLOW_PRIVATE_URLS=false               # true allows private/loopback URLs (trusted networks only)
 ```
@@ -99,7 +100,7 @@ The cheap engines are queried in parallel, each with its own timeout (`ENGINE_TI
 10 s by default). Each configured engine attempt is reported in `engine_outcomes`; an engine that fails, times out, or does not support the source is not counted as a successful search, and a search with any applicable failure is `partial` (all successful with no matches is `empty`). Scraping engines distinguish genuine no-match pages from anti-bot/blocked, malformed or unrecognized pages, which are recorded as engine errors rather than legitimate empty results. See [docs/tool-contract.md](docs/tool-contract.md) for the full wire contract:
 
 - **Brave Search API** (`BraveAPI`): only when `BRAVE_API_KEY` is set (web and news)
-- **DDGS**: metasearch library, `backend` from `DDGS_BACKEND` (`auto` by default)
+- **DDGS**: metasearch library; optional `DDGS_BACKEND` override (unset or blank uses `startpage` for web and `auto` for news/images/videos; explicit values pass through). `auto`/`brave` can return relative `/go/v1/...` wrapper URLs that Brave serves as an HTTP 200 JavaScript url-cloak page, so they cannot be resolved over HTTP; Yahoo can merge rows, so it is not the web default. DDGS internal backend throttling appears as an `empty` engine outcome and is not retried.
 - **DuckDuckGo (HTML)** (`DuckDuckGo`): scrapes the DuckDuckGo HTML results page (web only)
 
 Their ranked lists are merged with reciprocal rank fusion: a result scores `1 / (60 + rank)` for
