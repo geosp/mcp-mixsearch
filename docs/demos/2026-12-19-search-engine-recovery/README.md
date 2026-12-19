@@ -29,7 +29,7 @@ carried the successful result sets.
   MCP_AUTH_ENABLED=false ghcr.io/geosp/mcp-mixsearch:local-4.0.0-recovery` (image tag above).
 - **Container context:** the local stack container was still running
   `ghcr.io/geosp/mcp-mixsearch:local-4.0.0` from main before this branch check.
-- **PR link:** added by the pull request that closes #35 (this record is linked from its body).
+- **PR link:** https://github.com/geosp/mcp-mixsearch/pull/37
 
 ## Who ran it
 
