@@ -6,7 +6,7 @@ Shared instructions for every coding agent working in this repository. Claude Co
 
 MCP server for web search with multi-engine support and content extraction
 
-**Status:** no active plan. The search-reliability-integrity plan (`docs/plans/2026-12-18-search-reliability-integrity`, issue #30) is closed (release 4.0.0, PR pending); closed plans: `docs/plans/2026-12-17-structured-search-failure-semantics` (issue #28, release 3.0.0), `docs/plans/2026-12-16-typed-structured-search-output` (issue #26, release 2.0.0) and `docs/plans/2026-11-17-docker-image-pins-code`. Update this line whenever a plan closes.
+**Status:** no active plan. The search-reliability-integrity plan (`docs/plans/2026-12-18-search-reliability-integrity`, issue #30) is closed (release 4.0.0, PR #31 merged); closed plans: `docs/plans/2026-12-17-structured-search-failure-semantics` (issue #28, release 3.0.0), `docs/plans/2026-12-16-typed-structured-search-output` (issue #26, release 2.0.0) and `docs/plans/2026-11-17-docker-image-pins-code`. Update this line whenever a plan closes.
 
 ## Read this first
 
