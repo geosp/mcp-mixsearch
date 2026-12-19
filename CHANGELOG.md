@@ -13,7 +13,8 @@ that changes behavior, configuration or tool output.
   values still pass through and news/images/videos keep `auto`. Protocol-relative DDGS result URLs
   are normalized to https before resolution. `auto`/`brave` can still return `/go/v1/...` Brave
   url-cloak wrappers that cannot be resolved over HTTP, DDGS internal backend throttling appears as
-  an `empty` engine outcome (not retried), and the two-attempt retry policy is unchanged. (#35)
+  an `empty` engine outcome (not retried), and sustained DuckDuckGo HTTP 202 remains upstream
+  throttling with the two-attempt retry policy unchanged. (#35)
 
 ## [4.0.0] - 2026-12-18
 

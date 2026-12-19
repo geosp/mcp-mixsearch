@@ -30,3 +30,27 @@ Approved: plan and phase 01 (design review passed).
 
 ## 2026-12-19 · started · phase 01
 Branch: `feat/35-search-engine-recovery`, base `b9421478e020c186419853ab7bb9a6c2ea08dfb0`.
+
+
+## 2026-12-19 · impl-review · phase 01 · round 1 · passed
+Diff base: `b9421478e020c186419853ab7bb9a6c2ea08dfb0`; commit reviewed: `db714eb449661b1a4fb6c00144a7945373b175e5` (frozen committed revision).
+Reviewer: contract ✅
+Report: [raw/impl-review-01-contract.md](../../reviews/2026-12-19-search-engine-recovery/raw/impl-review-01-contract.md)
+
+Mechanical check: plan check 0 errors/0 warnings; 0 unticked tasks; all delivered requirements defined with scenarios.
+
+| ID | Sev | Finding | Resolution |
+| --- | --- | --- | --- |
+| F1 | Minor | Docs omitted sustained DuckDuckGo HTTP 202 as upstream throttling and decision log omitted DDGS "(not retried)". | fixed: README, CHANGELOG and decision-log row now state DDGS empty not retried and sustained DuckDuckGo 202 upstream with two-attempt retry unchanged; docs test added |
+| F2 | Minor | `docs/decision-log.md` 2026-12-18 row was corrupted with duplicated content. | fixed: rebuilt row from base and verified three-column rows with a corrected 2026-12-19 entry |
+| F3 | Minor | `config.py` help omitted explicit pass-through behavior. | fixed: description now states explicit nonblank values pass through for all sources |
+| F4 | Minor | Protocol-relative conversion test asserted only prefix, not exact URL or non-DDG host. | fixed: exact normalized URL with encoded target/params and non-DDG `//example.com` cases across methods |
+| F5 | Minor | R3 documentation promises had no automated observer. | fixed: `tests/test_configuration_docs.py` checks optional/pass-through wording, `.env.example` not pinned to `DDGS_BACKEND=auto`, and required limitation phrases in README/CHANGELOG/decision log |
+| F6 | Minor | Demo record lacked branch-image evidence and PR link. | fixed: built `ghcr.io/geosp/mcp-mixsearch:local-4.0.0-recovery` (ID `sha256:a262901...`), ran HTTP MCP repeat against it, recorded tag/ID/commands/outcomes; PR link added in the closing PR |
+| N1 | Nit | `_resolve_backend` stripped padded explicit values instead of verbatim pass-through. | fixed: returns nonblank raw value verbatim; padded explicit test added |
+| N2 | Nit | Blank env coverage stopped at engine layer. | fixed: service test covers whitespace `DDGS_BACKEND` through `WebSearchService().engines[0]` |
+| N3 | Nit | `isinstance(href, str)` guard redundant. | accepted: harmless defensiveness for optional dict fields; keeps helper total without changing behavior |
+| N4 | Nit | Example override values are text/news-oriented. | fixed: comments already state pass-through and non-web behavior; `.env.example`/README wording checked by docs test |
+| N5 | Nit | Plan phases table said draft 0/4 while phase in progress with 4/4 tasks. | fixed: table updated to current status |
+
+All findings fixed/accepted; no Blocker/Major open; reviewer completed; tests for fixes pass. `impl_review.status: passed`.

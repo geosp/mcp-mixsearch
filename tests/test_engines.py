@@ -147,29 +147,41 @@ def test_convert_ddgs_result(method, item, url, description):
 
 
 @pytest.mark.parametrize(
-    "method, item",
+    "method, item, expected_url",
     [
         (
             "text",
-            {"title": "T", "href": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example", "body": "B"},
+            {
+                "title": "T",
+                "href": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example&rut=abc",
+                "body": "B",
+            },
+            "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example&rut=abc",
         ),
         (
             "news",
-            {"title": "T", "url": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fn.example", "body": "B"},
+            {
+                "title": "T",
+                "url": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fn.example",
+                "body": "B",
+            },
+            "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fn.example",
         ),
         (
             "images",
-            {"title": "T", "url": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fp.example"},
+            {"title": "T", "url": "//example.com/path?x=1"},
+            "https://example.com/path?x=1",
         ),
         (
             "videos",
             {"title": "T", "content": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fv.example"},
+            "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fv.example",
         ),
     ],
 )
-def test_convert_ddgs_result_normalizes_protocol_relative_urls(method, item):
+def test_convert_ddgs_result_normalizes_protocol_relative_urls(method, item, expected_url):
     result = convert_ddgs_result(item, method)
-    assert result.url.startswith("https://duckduckgo.com/l/?uddg=")
+    assert result.url == expected_url
 
 
 def test_convert_ddgs_news_keeps_date():
@@ -250,6 +262,15 @@ async def test_ddgs_engine_explicit_backend_passes_through_verbatim(source, meth
     await engine.search("q", SearchFilters(source=source))
 
     assert FakeDDGS.calls == [(method, "q", {"max_results": 5, "backend": "startpage,yahoo"})]
+
+
+async def test_ddgs_engine_preserves_padded_explicit_backend_verbatim():
+    FakeDDGS.calls = []
+    engine = DdgsEngine(" auto ", ddgs_factory=FakeDDGS)
+
+    await engine.search("q", SearchFilters())
+
+    assert FakeDDGS.calls == [("text", "q", {"max_results": 5, "backend": " auto "})]
 
 
 DDG_HTML = """

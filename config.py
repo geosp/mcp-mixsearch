@@ -37,8 +37,8 @@ class WebSearchConfig(BaseSettings):
     ddgs_backend: Optional[str] = Field(
         default=None,
         description=(
-            "ddgs backend override; unset or blank uses startpage for web and auto for "
-            "news/images/videos"
+            "Optional ddgs backend override. Unset or blank uses startpage for web and auto for "
+            "news/images/videos; explicit nonblank values pass through for all sources."
         ),
     )
     engine_timeout_seconds: float = Field(

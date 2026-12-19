@@ -187,7 +187,7 @@ not revert URL normalization or docs.
 
 | Phase | Title | Status | Tasks |
 | --- | --- | --- | --- |
-| 01 | Safe DDGS defaults and wrapper normalization | draft | 0/4 |
+| 01 | Safe DDGS defaults and wrapper normalization | impl-reviewed | 4/4 |
 
 ## Decision log
 

@@ -516,6 +516,14 @@ def test_ddgs_backend_defaults_to_unset(monkeypatch):
     assert WebSearchConfig().ddgs_backend is None
 
 
+def test_ddgs_backend_blank_environment_uses_safe_default(monkeypatch):
+    monkeypatch.setenv("DDGS_BACKEND", "   ")
+    engine = WebSearchService().engines[0]
+    assert isinstance(engine, DdgsEngine)
+    assert engine._resolve_backend("web") == "startpage"
+    assert engine._resolve_backend("news") == "auto"
+
+
 @pytest.mark.parametrize("env, expected", [({}, False), ({"ALLOW_PRIVATE_URLS": "true"}, True)])
 def test_allow_private_urls_from_environment(monkeypatch, env, expected):
     monkeypatch.delenv("ALLOW_PRIVATE_URLS", raising=False)

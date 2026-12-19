@@ -225,8 +225,8 @@ class DdgsEngine:
         self._ddgs_factory = ddgs_factory
 
     def _resolve_backend(self, source: str) -> str:
-        backend = (self._backend or "").strip()
-        if backend:
+        backend = self._backend or ""
+        if backend.strip():
             return backend
         return DDGS_DEFAULT_WEB_BACKEND if source == "web" else "auto"
 
