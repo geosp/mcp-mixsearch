@@ -6,10 +6,10 @@ A comprehensive Model Context Protocol (MCP) server for advanced web search func
 
 - **Multi-Engine Search**: Queries the official Brave Search API (with a key), the DDGS metasearch library and DuckDuckGo in parallel and merges their results, with a browser-scraping fallback
 - **Advanced Filtering**: Time-based, geographic, language, and content type filtering
-- **Full Content Extraction**: Main-content extraction with [trafilatura](https://trafilatura.readthedocs.io), rendering JavaScript pages in a shared headless Firefox when needed
+- **Full Content Extraction**: Main-content extraction with [trafilatura](https://trafilatura.readthedocs.io); JSON media types pretty-print as text, raw text/XML stays raw, binary content fails safely, and a shared headless Firefox is used only for unblocked client-rendered HTML shells (blocked/challenge pages are reported as `blocked` and never rendered)
 - **Safe Fetching**: Only public http(s) URLs are fetched (see [Security](#security))
 - **Two Transports**: MCP over stdio or streamable HTTP, built on [mcp-service-kit](https://github.com/geosp/mcp-service-kit)
-- **Structured Results**: typed `outputSchema`/`structuredContent` with explicit `success`/`partial`/`empty` status, ordered `engine_outcomes`, schema-enforced extraction states (`not_requested`/`success`/`empty`/`error`), and stable sanitized extraction `error_code` values (`url_not_allowed`/`fetch_failed`/`timeout`/`extraction_failed`). See [docs/tool-contract.md](docs/tool-contract.md) and [docs/compatibility.md](docs/compatibility.md)
+- **Structured Results**: typed `outputSchema`/`structuredContent` with explicit `success`/`partial`/`empty` status, per-engine diagnostics (`error_code`, `retryable`, `upstream_status`), explicit `fallback` decisions, `request_id`, schema-enforced extraction states including `blocked`, content-type-aware JSON/text/XML/HTML routing, and diagnostics footers/error text visible to text-only hosts. See [docs/tool-contract.md](docs/tool-contract.md) and [docs/compatibility.md](docs/compatibility.md)
 - **Graceful Fallbacks**: A failing or slow engine is recorded as an `error`/`timeout` outcome and skipped; browser-based search fills in when too few results come back. When no applicable engine succeeds, search tools return a structured `search_failed` error with `details.reason` and `engine_outcomes`
 
 ## Quick Start

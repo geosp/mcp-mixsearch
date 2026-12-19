@@ -51,16 +51,25 @@ def mock_client(
     )
 
 
+class FakeResponse:
+    """Minimal stand-in for a Playwright navigation response"""
+
+    def __init__(self, status: int = 200):
+        self.status = status
+
+
 class FakePage:
     """Minimal stand-in for a Playwright page"""
 
-    def __init__(self, html: str = "", evaluate_result=None):
+    def __init__(self, html: str = "", evaluate_result=None, response=None):
         self.html = html
         self.evaluate_result = evaluate_result
+        self.response = response or FakeResponse(200)
         self.visited: List[str] = []
 
-    async def goto(self, url: str, **kwargs) -> None:
+    async def goto(self, url: str, **kwargs):
         self.visited.append(url)
+        return self.response
 
     async def wait_for_load_state(self, *args, **kwargs) -> None:
         pass

@@ -27,7 +27,9 @@ SCRIPTS = {"eager": HERE / "protocol_stdio_eager.py", "dynamic": HERE / "protoco
 
 def _strip_clock(value: object) -> object:
     if isinstance(value, dict):
-        return {k: _strip_clock(v) for k, v in value.items() if k != "retrieved_at"}
+        return {
+            k: _strip_clock(v) for k, v in value.items() if k not in ("retrieved_at", "request_id")
+        }
     if isinstance(value, list):
         return [_strip_clock(v) for v in value]
     return value
@@ -302,6 +304,64 @@ async def test_extraction_states_over_wire(transport: str):
                 assert "**Content Extraction Failed:** Could not extract page content" in (
                     extraction_failed.content[0].text
                 )
+                assert "Status: success" in extraction_failed.content[0].text
+                assert "Engine outcomes:" in extraction_failed.content[0].text
+                assert "Fallback:" in extraction_failed.content[0].text
+                assert "Request ID:" in extraction_failed.content[0].text
+                crash = await _invoke(
+                    c,
+                    "full_web_search",
+                    {"query": "service_crash", "limit": 1, "include_content": False},
+                )
+                assert not crash.is_error
+                outcomes = {o["engine"]: o for o in crash.structured_content["engine_outcomes"]}
+                assert outcomes["Primary"]["status"] == "error"
+                assert outcomes["Primary"]["error_code"] == "invalid_result"
+                assert outcomes["Flaky"]["status"] == "success"
+                assert crash.structured_content["results"]
+
+
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+async def test_extraction_blocked_json_and_single_page_codes_over_wire(transport: str):
+    async with _clients(transport) as client:
+        for server_mode in ("eager", "dynamic"):
+            async with client(server_mode) as c:
+                schema = await _advertised_schema(c, "full_web_search")
+                blocked = await _invoke(
+                    c,
+                    "full_web_search",
+                    {"query": "extract_blocked", "limit": 1, "include_content": True},
+                )
+                assert not blocked.is_error
+                jsonschema.validate(blocked.structured_content, schema)
+                item = blocked.structured_content["results"][0]
+                assert item["title"] == "MCP"
+                assert item["fetch_status"] == "error"
+                assert item["error_code"] == "blocked"
+                assert item["error"] == "Page is blocked or requires verification"
+                assert "Could not extract" not in item["error"]
+
+                extracted = await _invoke(
+                    c,
+                    "full_web_search",
+                    {"query": "extract_json", "limit": 1, "include_content": True},
+                )
+                assert not extracted.is_error
+                jsonschema.validate(extracted.structured_content, schema)
+                assert extracted.structured_content["results"][0]["fetch_status"] == "success"
+                assert '"name": "mcp"' in extracted.structured_content["results"][0]["full_content"]
+
+                single = await _invoke(
+                    c,
+                    "get_single_web_page_content",
+                    {"url": "https://challenge.example/page"},
+                )
+                assert single.is_error
+                error = single.structured_content["error"]
+                assert error["code"] == "extraction_blocked"
+                assert error["message"] == "Page is blocked or requires verification"
+                assert "request_id" in error["details"]
+                assert "Error code: extraction_blocked" in single.content[0].text
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])
@@ -345,18 +405,27 @@ async def test_search_failures_are_search_failed(transport: str):
                                 "role": "primary",
                                 "status": "error",
                                 "result_count": 0,
+                                "error_code": "execution_failed",
+                                "retryable": True,
+                                "upstream_status": None,
                             },
                             {
                                 "engine": "Flaky",
                                 "role": "primary",
                                 "status": "error",
                                 "result_count": 0,
+                                "error_code": "execution_failed",
+                                "retryable": True,
+                                "upstream_status": None,
                             },
                             {
                                 "engine": "Fallback",
                                 "role": "fallback",
                                 "status": "error",
                                 "result_count": 0,
+                                "error_code": "execution_failed",
+                                "retryable": True,
+                                "upstream_status": None,
                             },
                         ]
                     else:
@@ -369,12 +438,18 @@ async def test_search_failures_are_search_failed(transport: str):
                                 "role": "primary",
                                 "status": "unsupported",
                                 "result_count": 0,
+                                "error_code": None,
+                                "retryable": False,
+                                "upstream_status": None,
                             },
                             {
                                 "engine": "Flaky",
                                 "role": "primary",
                                 "status": "unsupported",
                                 "result_count": 0,
+                                "error_code": None,
+                                "retryable": False,
+                                "upstream_status": None,
                             },
                         ]
 
@@ -388,12 +463,12 @@ async def test_tool_failure_carries_branchable_error_code(transport: str):
                     c, "get_single_web_page_content", {"url": "file:///etc/passwd"}
                 )
                 assert result.is_error
-                assert result.structured_content == {
-                    "error": {
-                        "code": "url_not_allowed",
-                        "message": "URL not allowed: scheme 'file' is not allowed, only http and https",
-                    }
-                }
+                error = result.structured_content["error"]
+                assert error["code"] == "url_not_allowed"
+                assert error["message"] == (
+                    "URL not allowed: scheme 'file' is not allowed, only http and https"
+                )
+                assert "request_id" in error["details"]
                 assert "scheme 'file' is not allowed" in result.content[0].text
 
 
@@ -405,8 +480,6 @@ async def test_internal_errors_are_safe(transport: str):
                 for name, args in [
                     ("full_web_search", {"query": "malformed", "limit": 1}),
                     ("get_web_search_summaries", {"query": "malformed", "limit": 1}),
-                    ("full_web_search", {"query": "service_crash", "limit": 1}),
-                    ("get_web_search_summaries", {"query": "service_crash", "limit": 1}),
                     ("get_single_web_page_content", {"url": "https://boom.example"}),
                 ]:
                     result = await _invoke(c, name, args)
@@ -416,9 +489,10 @@ async def test_internal_errors_are_safe(transport: str):
                         if name == "get_single_web_page_content"
                         else f"Tool '{name}' failed with an internal error"
                     )
-                    assert result.structured_content == {
-                        "error": {"code": "internal_error", "message": expected_message}
-                    }
+                    error = result.structured_content["error"]
+                    assert error["code"] == "internal_error"
+                    assert error["message"] == expected_message
+                    assert "request_id" in error["details"]
                     text = result.content[0].text + str(result.structured_content)
                     for forbidden in (
                         "secret",

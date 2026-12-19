@@ -7,7 +7,12 @@ Args:
     max_content_length: Maximum characters for the extracted content (default: server limit, 500,000)
 
 Returns:
-    Formatted text containing the extracted page content with word count
+    Formatted text containing the extracted page content with word count. Structured output includes
+    required `request_id`; blocked/challenge pages return provider error `extraction_blocked`, HTTP or
+    network failures `fetch_failed`, timeouts `timeout`, parse/binary failures `extraction_failed`, and
+    URL policy rejections `url_not_allowed` with safe details.request_id. Content routing: JSON media
+    types pretty-print as text, text/XML stays raw, HTML extracts readable content, binary/unknown
+    media types fail safely.
 
 ## Parameter Usage Guidelines
 

@@ -1,5 +1,7 @@
 import httpx
 import pytest
+from ddgs.exceptions import DDGSException, RatelimitException
+from ddgs.exceptions import TimeoutException as DdgsTimeoutException
 
 from features.web_search.engines import (
     BraveApiEngine,
@@ -9,11 +11,13 @@ from features.web_search.engines import (
     convert_ddgs_result,
     parse_ddg_html,
     strip_tags,
-    unwrap_ddg_redirect,
 )
 from features.web_search.filters import SearchFilters
 from features.web_search.models import (
     SearchEngineBlockedError,
+    SearchEngineExecutionError,
+    SearchEngineRateLimitError,
+    SearchEngineTimeoutError,
     SearchEngineUnexpectedResponseError,
 )
 
@@ -196,17 +200,17 @@ DDG_HTML = """
 """
 
 
-def test_parse_ddg_html_unwraps_redirects_and_skips_incomplete():
+def test_parse_ddg_html_preserves_redirect_wrapper_and_skips_incomplete():
     results = parse_ddg_html(DDG_HTML, limit=10)
     assert [(r.title, r.url, r.description) for r in results] == [
-        ("Example A", "https://example.com/a?x=1", "Snippet A"),
+        (
+            "Example A",
+            "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa%3Fx%3D1&rut=abc",
+            "Snippet A",
+        ),
         ("Example B", "https://example.org/b", "Snippet B"),
     ]
     assert len(parse_ddg_html(DDG_HTML, limit=1)) == 1
-
-
-def test_unwrap_ddg_redirect_leaves_plain_links():
-    assert unwrap_ddg_redirect("https://example.org/b") == "https://example.org/b"
 
 
 async def test_duckduckgo_html_engine(guard):
@@ -324,8 +328,9 @@ async def test_duckduckgo_html_non_200_success_status_raises(guard):
         return httpx.Response(202, text=DDG_HTML)
 
     async with mock_client(handler, guard) as client:
-        with pytest.raises(SearchEngineUnexpectedResponseError):
+        with pytest.raises(SearchEngineRateLimitError) as exc_info:
             await DuckDuckGoHtmlEngine(client, lambda: "ua").search("q", SearchFilters())
+    assert exc_info.value.upstream_status == 202
 
 
 async def test_brave_browser_genuine_no_results_returns_empty():
@@ -382,3 +387,113 @@ async def test_duckduckgo_html_blocked_page_through_service_is_error_not_empty(g
             await service.aclose()
     assert exc_info.value.reason == "all_engines_failed"
     assert exc_info.value.outcomes[0].status == "error"
+
+
+def test_convert_ddgs_video_keeps_published_date():
+    result = convert_ddgs_result(
+        {"title": "T", "content": "https://v.example", "published": "2026-12-01"}, "videos"
+    )
+    assert result.published_date == "2026-12-01"
+    assert convert_ddgs_result({"content": "https://v.example"}, "videos").published_date is None
+
+
+@pytest.mark.parametrize(
+    "error, expected_type, message",
+    [
+        (DdgsTimeoutException("timed out"), SearchEngineTimeoutError, "timed out"),
+        (RatelimitException("rate limited"), SearchEngineRateLimitError, "rate limited"),
+        (DDGSException("provider failed"), SearchEngineExecutionError, "execution failed"),
+    ],
+)
+async def test_ddgs_exception_classes_map_to_domain_errors(error, expected_type, message):
+    class BrokenDDGS:
+        def text(self, query, **kwargs):
+            raise error
+
+    engine = DdgsEngine(ddgs_factory=lambda: BrokenDDGS())
+    with pytest.raises(expected_type):
+        await engine.search("q", SearchFilters())
+
+
+async def test_ddgs_no_results_exception_returns_empty():
+    class NoResultsDDGS:
+        def text(self, query, **kwargs):
+            raise DDGSException("No results found.")
+
+    engine = DdgsEngine(ddgs_factory=lambda: NoResultsDDGS())
+    assert await engine.search("q", SearchFilters()) == []
+
+
+def test_no_results_page_mentioning_captcha_is_empty_not_blocked():
+    page = "<html><body>No results found for captcha</body></html>"
+    assert parse_ddg_html(page, 5) == []
+
+
+@pytest.mark.parametrize(
+    "selector",
+    ["id='anomaly-form'", "class='anomaly-modal'", "class='anomaly-form'", "id='captcha'"],
+)
+def test_provider_specific_anti_bot_selector_detected_without_phrase(selector):
+    page = f"<html><body><div {selector}></div></body></html>"
+    with pytest.raises(SearchEngineBlockedError):
+        parse_ddg_html(page, 5)
+
+
+async def test_ddgs_wrapped_ratelimit_exception_maps_to_rate_limited():
+    class BrokenDDGS:
+        def text(self, query, **kwargs):
+            raise DDGSException(RatelimitException("backend throttled"))
+
+    engine = DdgsEngine(ddgs_factory=lambda: BrokenDDGS())
+    with pytest.raises(SearchEngineRateLimitError):
+        await engine.search("q", SearchFilters())
+
+
+async def test_brave_api_malformed_json_or_shape_is_unexpected_response(guard):
+    from features.web_search.engines import BraveApiEngine
+
+    class Handler:
+        pass
+
+    for response in (
+        httpx.Response(200, content=b"{bad", headers={"content-type": "application/json"}),
+        httpx.Response(200, json={"web": []}),
+        httpx.Response(200, json={"web": {"results": "bad"}}),
+    ):
+        async with mock_client(lambda request, response=response: response, guard) as client:
+            with pytest.raises(SearchEngineUnexpectedResponseError):
+                await BraveApiEngine("key", client).search("q", SearchFilters())
+
+
+async def test_ddgs_non_dict_rows_are_unexpected_response():
+    class BadDDGS:
+        def text(self, query, **kwargs):
+            return ["not-a-dict"]
+
+    engine = DdgsEngine(ddgs_factory=lambda: BadDDGS())
+    with pytest.raises(SearchEngineUnexpectedResponseError):
+        await engine.search("q", SearchFilters())
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        httpx.Response(
+            200, json={"web": {"results": [{"title": 123, "url": "https://e.example"}]}}
+        ),
+        httpx.Response(200, json={"web": {"results": [{"title": "T", "url": 123}]}}),
+    ],
+)
+async def test_brave_api_invalid_field_types_are_unexpected_response(guard, payload):
+    from features.web_search.engines import BraveApiEngine
+
+    async with mock_client(lambda request: payload, guard) as client:
+        with pytest.raises(SearchEngineUnexpectedResponseError):
+            await BraveApiEngine("key", client).search("q", SearchFilters())
+
+
+def test_ddgs_invalid_field_types_are_unexpected_response():
+    with pytest.raises(SearchEngineUnexpectedResponseError):
+        convert_ddgs_result({"title": 123, "href": "https://e.example"}, "text")
+    with pytest.raises(SearchEngineUnexpectedResponseError):
+        convert_ddgs_result({"title": "T", "href": "https://e.example", "body": 123}, "text")

@@ -45,21 +45,36 @@
           "engine": "BraveAPI",
           "role": "primary",
           "status": "success",
-          "result_count": 1
+          "result_count": 1,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DDGS",
           "role": "primary",
           "status": "success",
-          "result_count": 2
+          "result_count": 2,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DuckDuckGo",
           "role": "primary",
           "status": "success",
-          "result_count": 1
+          "result_count": 1,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         }
-      ]
+      ],
+      "request_id": "req-example",
+      "fallback": {
+        "engine": "Brave",
+        "status": "not_needed",
+        "reason": "results_at_limit"
+      }
     },
     "partial": {
       "query": "model context protocol",
@@ -89,27 +104,45 @@
           "engine": "BraveAPI",
           "role": "primary",
           "status": "timeout",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": "timeout",
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DDGS",
           "role": "primary",
           "status": "success",
-          "result_count": 1
+          "result_count": 1,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DuckDuckGo",
           "role": "primary",
           "status": "success",
-          "result_count": 1
+          "result_count": 1,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "Brave",
           "role": "fallback",
           "status": "error",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": "execution_failed",
+          "retryable": true,
+          "upstream_status": null
         }
-      ]
+      ],
+      "request_id": "req-example",
+      "fallback": {
+        "engine": "Brave",
+        "status": "attempted",
+        "reason": "results_below_limit"
+      }
     },
     "empty": {
       "query": "no such page",
@@ -121,27 +154,45 @@
           "engine": "BraveAPI",
           "role": "primary",
           "status": "empty",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DDGS",
           "role": "primary",
           "status": "empty",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DuckDuckGo",
           "role": "primary",
           "status": "empty",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "Brave",
           "role": "fallback",
           "status": "empty",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         }
-      ]
+      ],
+      "request_id": "req-example",
+      "fallback": {
+        "engine": "Brave",
+        "status": "attempted",
+        "reason": "results_below_limit"
+      }
     },
     "error": {
       "error": {
@@ -154,34 +205,55 @@
               "engine": "BraveAPI",
               "role": "primary",
               "status": "error",
-              "result_count": 0
+              "result_count": 0,
+              "error_code": "execution_failed",
+              "retryable": true,
+              "upstream_status": null
             },
             {
               "engine": "DDGS",
               "role": "primary",
               "status": "timeout",
-              "result_count": 0
+              "result_count": 0,
+              "error_code": "timeout",
+              "retryable": false,
+              "upstream_status": null
             },
             {
               "engine": "DuckDuckGo",
               "role": "primary",
               "status": "error",
-              "result_count": 0
+              "result_count": 0,
+              "error_code": "execution_failed",
+              "retryable": true,
+              "upstream_status": null
             },
             {
               "engine": "Brave",
               "role": "fallback",
               "status": "error",
-              "result_count": 0
+              "result_count": 0,
+              "error_code": "execution_failed",
+              "retryable": true,
+              "upstream_status": null
             }
-          ]
+          ],
+          "request_id": "req-example",
+          "fallback": {
+            "engine": "Brave",
+            "status": "attempted",
+            "reason": "results_below_limit"
+          }
         }
       }
     },
     "internal_error": {
       "error": {
         "code": "internal_error",
-        "message": "Tool 'full_web_search' failed with an internal error"
+        "message": "Tool 'full_web_search' failed with an internal error",
+        "details": {
+          "request_id": "req-example"
+        }
       }
     }
   },
@@ -209,21 +281,36 @@
           "engine": "BraveAPI",
           "role": "primary",
           "status": "success",
-          "result_count": 1
+          "result_count": 1,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DDGS",
           "role": "primary",
           "status": "success",
-          "result_count": 1
+          "result_count": 1,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DuckDuckGo",
           "role": "primary",
           "status": "success",
-          "result_count": 1
+          "result_count": 1,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         }
-      ]
+      ],
+      "request_id": "req-example",
+      "fallback": {
+        "engine": "Brave",
+        "status": "not_needed",
+        "reason": "results_at_limit"
+      }
     },
     "partial": {
       "query": "model context protocol",
@@ -247,27 +334,45 @@
           "engine": "BraveAPI",
           "role": "primary",
           "status": "error",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": "execution_failed",
+          "retryable": true,
+          "upstream_status": null
         },
         {
           "engine": "DDGS",
           "role": "primary",
           "status": "success",
-          "result_count": 1
+          "result_count": 1,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DuckDuckGo",
           "role": "primary",
           "status": "success",
-          "result_count": 1
+          "result_count": 1,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "Brave",
           "role": "fallback",
           "status": "error",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": "execution_failed",
+          "retryable": true,
+          "upstream_status": null
         }
-      ]
+      ],
+      "request_id": "req-example",
+      "fallback": {
+        "engine": "Brave",
+        "status": "attempted",
+        "reason": "results_below_limit"
+      }
     },
     "empty": {
       "query": "no such page",
@@ -279,27 +384,45 @@
           "engine": "BraveAPI",
           "role": "primary",
           "status": "empty",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DDGS",
           "role": "primary",
           "status": "empty",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "DuckDuckGo",
           "role": "primary",
           "status": "empty",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         },
         {
           "engine": "Brave",
           "role": "fallback",
           "status": "empty",
-          "result_count": 0
+          "result_count": 0,
+          "error_code": null,
+          "retryable": false,
+          "upstream_status": null
         }
-      ]
+      ],
+      "request_id": "req-example",
+      "fallback": {
+        "engine": "Brave",
+        "status": "attempted",
+        "reason": "results_below_limit"
+      }
     },
     "error": {
       "error": {
@@ -312,16 +435,28 @@
               "engine": "CustomEngine",
               "role": "primary",
               "status": "unsupported",
-              "result_count": 0
+              "result_count": 0,
+              "error_code": null,
+              "retryable": false,
+              "upstream_status": null
             }
-          ]
+          ],
+          "request_id": "req-example",
+          "fallback": {
+            "engine": null,
+            "status": "not_configured",
+            "reason": "no_fallback_engine"
+          }
         }
       }
     },
     "internal_error": {
       "error": {
         "code": "internal_error",
-        "message": "Tool 'get_web_search_summaries' failed with an internal error"
+        "message": "Tool 'get_web_search_summaries' failed with an internal error",
+        "details": {
+          "request_id": "req-example"
+        }
       }
     }
   },
@@ -330,18 +465,62 @@
       "url": "https://modelcontextprotocol.io",
       "content": "The Model Context Protocol (MCP) is an open standard ...",
       "word_count": 204,
-      "retrieved_at": "2026-12-17T07:00:00+00:00"
+      "retrieved_at": "2026-12-17T07:00:00+00:00",
+      "request_id": "req-example"
     },
     "error": {
       "error": {
         "code": "url_not_allowed",
-        "message": "URL not allowed: scheme 'file' is not allowed, only http and https"
+        "message": "URL not allowed: scheme 'file' is not allowed, only http and https",
+        "details": {
+          "request_id": "req-example"
+        }
       }
     },
     "internal_error": {
       "error": {
         "code": "internal_error",
-        "message": "Tool 'get_single_web_page_content' failed with an internal error"
+        "message": "Tool 'get_single_web_page_content' failed with an internal error",
+        "details": {
+          "request_id": "req-example"
+        }
+      }
+    },
+    "extraction_blocked": {
+      "error": {
+        "code": "extraction_blocked",
+        "message": "Page is blocked or requires verification",
+        "details": {
+          "request_id": "req-example",
+          "upstream_status": 403
+        }
+      }
+    },
+    "fetch_failed": {
+      "error": {
+        "code": "fetch_failed",
+        "message": "Could not fetch page content",
+        "details": {
+          "request_id": "req-example"
+        }
+      }
+    },
+    "timeout": {
+      "error": {
+        "code": "timeout",
+        "message": "Content extraction timed out",
+        "details": {
+          "request_id": "req-example"
+        }
+      }
+    },
+    "extraction_failed": {
+      "error": {
+        "code": "extraction_failed",
+        "message": "Could not extract page content",
+        "details": {
+          "request_id": "req-example"
+        }
       }
     }
   }

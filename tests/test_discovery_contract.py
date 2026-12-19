@@ -4,6 +4,8 @@ These tests build the kit server app (``create_mcp_app``), not a bare FastMCP, s
 transform the kit installs and its output validation are exercised.
 """
 
+from pathlib import Path
+
 import pytest
 from fastmcp import Client
 from starlette.testclient import TestClient
@@ -13,6 +15,9 @@ from config import AppConfig
 from features.web_search import schemas
 from features.web_search.models import SearchResult
 from features.web_search.service import WebSearchService
+from features.web_search.url_safety import URLGuard
+
+from .conftest import make_resolver
 
 
 class FakeService:
@@ -26,8 +31,22 @@ class FakeService:
             "total_results": 1,
             "status": "success",
             "engine_outcomes": [
-                {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+                {
+                    "engine": "DDGS",
+                    "role": "primary",
+                    "status": "success",
+                    "result_count": 1,
+                    "error_code": None,
+                    "retryable": False,
+                    "upstream_status": None,
+                }
             ],
+            "fallback": {
+                "engine": None,
+                "status": "not_configured",
+                "reason": "no_fallback_engine",
+            },
+            "request_id": "fake-request-id",
             "results": [
                 {
                     "title": "T",
@@ -52,8 +71,22 @@ class FakeService:
             "total_results": 1,
             "status": "success",
             "engine_outcomes": [
-                {"engine": "DDGS", "role": "primary", "status": "success", "result_count": 1}
+                {
+                    "engine": "DDGS",
+                    "role": "primary",
+                    "status": "success",
+                    "result_count": 1,
+                    "error_code": None,
+                    "retryable": False,
+                    "upstream_status": None,
+                }
             ],
+            "fallback": {
+                "engine": None,
+                "status": "not_configured",
+                "reason": "no_fallback_engine",
+            },
+            "request_id": "fake-request-id",
             "results": [
                 {
                     "title": "S",
@@ -95,7 +128,11 @@ def _make_app_real(mode: str):
     config = AppConfig()
     config.server.tool_discovery = mode
     service = server.MixSearchService(config)
-    service.web_search_service = WebSearchService(engines=[_DatedEngine()], fallback_engine=None)  # type: ignore[assignment]
+    service.web_search_service = WebSearchService(
+        guard=URLGuard(resolver=make_resolver({})),
+        engines=[_DatedEngine()],
+        fallback_engine=None,
+    )  # type: ignore[assignment]
     return server.MixSearchServer(config.server, service).create_mcp_app()
 
 
@@ -206,11 +243,22 @@ async def test_proxied_call_equals_direct_call():
             "call_tool", {"name": "full_web_search", "arguments": {"query": "q", "limit": 5}}
         )
     assert not proxied.is_error and not direct.is_error
-    assert [b.text for b in proxied.content] == [b.text for b in direct.content]
+    import re
+
+    def strip_request_id_text(text: str) -> str:
+        return re.sub(r"Request ID: [0-9a-f]+\n?", "", text)
+
+    assert [strip_request_id_text(b.text) for b in proxied.content] == [
+        strip_request_id_text(b.text) for b in direct.content
+    ]
 
     def without_clock(value: object) -> object:
         if isinstance(value, dict):
-            return {k: without_clock(v) for k, v in value.items() if k != "retrieved_at"}
+            return {
+                k: without_clock(v)
+                for k, v in value.items()
+                if k not in ("retrieved_at", "request_id")
+            }
         if isinstance(value, list):
             return [without_clock(v) for v in value]
         return value
@@ -230,7 +278,14 @@ async def test_direct_call_by_name_in_dynamic_matches_proxied():
             "call_tool", {"name": "full_web_search", "arguments": {"query": "q", "limit": 5}}
         )
     assert not direct.is_error and not proxied.is_error
-    assert [b.text for b in direct.content] == [b.text for b in proxied.content]
+    import re
+
+    def strip_request_id_text(text: str) -> str:
+        return re.sub(r"Request ID: [0-9a-f]+\n?", "", text)
+
+    assert [strip_request_id_text(b.text) for b in direct.content] == [
+        strip_request_id_text(b.text) for b in proxied.content
+    ]
     assert "result" not in direct.structured_content
     schemas.SearchResponse.model_validate(direct.structured_content)
 
@@ -267,7 +322,11 @@ def test_installed_service_kit_version_and_dynamic_middleware_order():
     from mcp_service_kit.validation import OutputValidationMiddleware
 
     assert importlib.metadata.version("mcp-service-kit") == "0.4.1"
-    assert importlib.metadata.version("mcp-mixsearch") == "3.0.0"
+    assert importlib.metadata.version("mcp-mixsearch") == "4.0.0"
+    assert (
+        "Version **4.0.0**"
+        in (Path(__file__).resolve().parents[1] / "docs" / "tool-contract.md").read_text()
+    )
     for mode in ("eager", "dynamic"):
         middleware = _make_app(mode).middleware
         assert isinstance(middleware[0], ErrorNormalizationMiddleware)
