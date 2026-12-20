@@ -265,11 +265,11 @@ until replacement behavior is verified.
 - [Issue #35](https://github.com/geosp/mcp-mixsearch/issues/35) — legacy DDGS wrapper handling,
   reassessed as superseded for removed components and kept open until live replacement verification.
 - [Notes](notes.md) — verified digest/runtime/default-engine findings and decision mechanics.
-- [ADR-0001](docs/adrs/0001-fuse-parallel-engines-with-rrf.md) — current parallel-engine RRF
+- [ADR-0001](../../adrs/0001-fuse-parallel-engines-with-rrf.md) — current parallel-engine RRF
   architecture, superseded by this migration.
-- [ADR-0002](docs/adrs/0002-docker-image-holds-the-app.md) — Docker image holds the app; `main` and
+- [ADR-0002](../../adrs/0002-docker-image-holds-the-app.md) — Docker image holds the app; `main` and
   `latest` tags move on merge to `main` (production should pin tags).
-- [ADR-0005](docs/adrs/0005-search-reliability-diagnostics-and-url-integrity.md) — diagnostics,
+- [ADR-0005](../../adrs/0005-search-reliability-diagnostics-and-url-integrity.md) — diagnostics,
   retry, URL integrity and extraction classification; engine-specific clauses superseded by ADR-0006.
 
 ## Phases
