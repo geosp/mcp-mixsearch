@@ -93,3 +93,28 @@ Reviewers: contract ✅ · failure ✅ · scope ✅
 | I18 | Minor | scope | Resolution order with later row finishing first untested | fixed: `test_resolution_preserves_rank_order_when_later_row_finishes_first` added |
 | I19 | Minor | failure | Config accepted control characters/trailing colon; malformed URL could fail at request time | fixed: config validation rejects control/non-printable chars and trailing-colon port; tests extended |
 | I20 | Nit | contract, failure, scope | Blank publishedDate fallback, unresponsive null handling, URL-null malformed count, engines dedup, engine-name whitespace, dead classifier branches, legacy fixture labels, local test imports, `service_crash` dead branch, FakeResolver duplicate/timeout duplicate tests | fixed: FakeResolver moved to conftest, duplicate timeout test/brittle log assertion/`service_crash` removed, engine names stripped; accepted: blank-date/unresponsive-null/URL-null/engines-dedup/classifier/labels/local-import nits (owner: accept; behavior documented/pinned and tests green) |
+
+## 2026-12-19 · impl-review · phase 01 · round 2 · passed
+Diff base: `566707abe1b1ef2636356e4fd96bb87e1b502b44` · commit reviewed: `62f7df29fe3fd0f14aaecf07cbcdb953d83259cf`
+Reviewers: contract ✅ · failure ✅ · scope ✅
+Result: no Blocker or Major found; all round-2 Minor/Nit fixes are in `ffc8f62` or accepted below.
+
+| ID | Sev | Lens | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| J1 | Minor | contract, scope | Second-attempt deadline test could not distinguish shared deadline from fresh per-attempt timeout | fixed: attempt 1 now consumes part of the deadline before retry; elapsed bound proves shared deadline |
+| J2 | Minor | contract, failure, scope | Retry-After-larger-than-deadline premise neutered by zeroed retry delays; Retry-After cap wording stale | fixed: reliability test uses timeout 1 s + retry_max_delay 5 s with monkeypatched sleep asserting no retry; tool-contract/compatibility document 5 s cap + remaining deadline |
+| J3 | Minor | contract, scope | Validation log partition fields (`resolved`, `unique`, `returned`, `rejected`, `skipped_beyond_window`) not pinned | fixed: mixed test asserts all fields; lookahead test asserts candidates=15 and skipped_beyond_window=25 |
+| J4 | Minor | contract, failure | Docker test forbade all `GRANIAN_*` though Granian settings are allowed by R6/D7 | fixed: test forbids `UWSGI_*` and extra-worker `GRANIAN_WORKERS`, allowing verified Granian tuning |
+| J5 | Minor | failure | Config validation accepted C1/zero-width/leading control host chars, causing retried `execution_failed` | fixed: validator rejects Unicode Cc/Cf/Cs before trim; tests cover `\x80`, `\u009f`, `\u200b`, leading/trailing newlines; `httpx.InvalidURL` classified non-retryable |
+| J6 | Minor | failure, scope | Nonzero retry delay vs remaining deadline skip path untested | fixed: J2 test covers nonzero capped delay that does not fit remaining deadline, asserting no sleep/retry and preserved rate-limit diagnostic |
+| J7 | Minor | scope | Wrapper lookahead test used 12 rows instead of the `limit+10` edge; probe budget dead after bounded slice | fixed: `probe_budget` parameter removed; test uses 20 wrapper rows (first 10 unsafe, ranks 11-15 returned, 16-20 unresolved) |
+| J8 | Minor | scope | Service-level 302 through real client not pinned end-to-end | fixed: `test_service_real_client_redirect_is_search_failed_without_following` asserts one request, `unexpected_response`/302 and no Location fetch |
+| J9 | Minor | failure, scope | aclose test overwrote original mock client and did not cover middle-close failure; malformed-unresponsive test leaked client; engine-name strip untested | fixed: aclose covers searxng and http failures with original client closed; malformed-unresponsive test closes client; engine-name strip test added |
+| J10 | Minor | contract, failure, scope | notes.md stray `X`; log-contract wording; healthcheck test spelling; tool-contract test placement | fixed: stray line removed; log wording aligned; healthcheck spelling assertion removed (live demo covers); placement accepted |
+| J11 | Nit | contract, failure, scope | Default-client trust duplicate tests, global asyncio.sleep monkeypatch, blank-date/unresponsive-null/URL-null/engines-dedup/classifier/labels/local imports | accepted: nits; behavior is documented/pinned, tests green; no material risk |
+
+## 2026-12-19 · done · phase 01
+Phase 01 closed: checks pass on `ffc8f62` (`ffc8f62` plus final docs commit for plan state), live manual check recorded in `docs/demos/2026-12-19-searxng-migration/README.md`, implementation review round 2 passed with no Blocker or Major open.
+
+## 2026-12-19 · ADR review
+Reviewed ADRs in force after this plan: ADR-0002 (Docker image holds the app), ADR-0003 (structured search failure contract), ADR-0006 (SearXNG is the sole search backend; supersedes ADR-0001 and ADR-0005). Created ADR-0006 during plan execution (D9); no additional ADR was needed at close.

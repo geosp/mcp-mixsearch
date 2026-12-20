@@ -6,7 +6,7 @@ Shared instructions for every coding agent working in this repository. Claude Co
 
 MCP server for SearXNG-backed web search with content extraction
 
-**Status:** active plan: `docs/plans/2026-12-19-searxng-migration` (issue #36, SearXNG backend migration; phase 01 in progress); closed plans: `docs/plans/2026-12-18-search-reliability-integrity` (issue #30, release 4.0.0, PR #31 merged), `docs/plans/2026-12-17-structured-search-failure-semantics` (issue #28, release 3.0.0), `docs/plans/2026-12-16-typed-structured-search-output` (issue #26, release 2.0.0) and `docs/plans/2026-11-17-docker-image-pins-code`. Update this line whenever a plan closes.
+**Status:** no active plan. The SearXNG migration plan (`docs/plans/2026-12-19-searxng-migration`, issue #36) is closed (release 5.0.0, PR #38); closed plans: `docs/plans/2026-12-18-search-reliability-integrity` (issue #30, release 4.0.0, PR #31 merged), `docs/plans/2026-12-17-structured-search-failure-semantics` (issue #28, release 3.0.0), `docs/plans/2026-12-16-typed-structured-search-output` (issue #26, release 2.0.0) and `docs/plans/2026-11-17-docker-image-pins-code`. Update this line whenever a plan closes.
 
 ## Read this first
 

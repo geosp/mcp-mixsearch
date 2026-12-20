@@ -1,12 +1,12 @@
 ---
 phase: 1
 title: SearXNG backend migration and deployment
-status: in-progress
+status: done
 branch: feat/36-searxng-migration
 base: d0313794e678716d170bc81f96b506809b151bfe
 delivers: [R1, R2, R3, R4, R5, R6, R7]
 design_review: { status: passed, rounds: 2, last: 2026-12-19 }
-impl_review: { status: changes-requested, rounds: 1, last: 2026-12-19 }
+impl_review: { status: passed, rounds: 2, last: 2026-12-19 }
 approved: 2026-12-19
 ---
 
@@ -94,7 +94,7 @@ Compose deployment, and records live verification.
 
 ### 5. Verification, demo and close
 
-- [ ] 5.1 Run checks (`uv sync --locked`, `ruff check .`, `ruff format --check .`, `mypy`, `pytest`,
+- [x] 5.1 Run checks (`uv sync --locked`, `ruff check .`, `ruff format --check .`, `mypy`, `pytest`,
   `uv run .agents/sync_agents.py --check`) and live HTTP MCP smoke test against a separate Compose
   project/override names/free port: search summaries, full extraction and single page; existing
   services untouched. Record `docs/demos/2026-12-19-searxng-migration/README.md` with all

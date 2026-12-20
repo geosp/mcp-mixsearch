@@ -1,13 +1,13 @@
 ---
 title: Replace native search engines with SearXNG
-status: in-progress
+status: closed
 created: 2026-12-19
 updated: 2026-12-19
 risk: rigorous
 triggers: [architecture, public-contract, migration, security]
 design_review: { status: passed, rounds: 2, last: 2026-12-19 }
 approved: 2026-12-19
-adr_review: null
+adr_review: 2026-12-19
 ---
 
 # Replace native search engines with SearXNG
@@ -276,7 +276,7 @@ until replacement behavior is verified.
 
 | Phase | Title | Status | Tasks |
 | --- | --- | --- | --- |
-| 01 | SearXNG backend migration, deployment and verification | in-progress | 7/8 |
+| 01 | SearXNG backend migration, deployment and verification | done | 8/8 |
 
 ## Decision log
 
