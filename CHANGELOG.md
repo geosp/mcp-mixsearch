@@ -50,8 +50,8 @@ that changes behavior, configuration or tool output.
 - Direct Brave API, DDGS, DuckDuckGo HTML and Brave browser search engines, the `ddgs` dependency,
   reciprocal rank fusion and browser search fallback, search-only blocked-page selectors, legacy
   search configuration and their exclusive tests. (#36)
-- Issue #35's DDGS-specific fixes are superseded by this migration; issue #35 remains open until
-  replacement behavior is verified. (#36)
+- Issue #35's DDGS-specific fixes are superseded by this migration and issue #35 was closed by the
+  owner as superseded; replacement search/extraction behavior is verified by the 5.0.0 live check. (#36)
 
 ## [4.0.0] - 2026-12-18
 

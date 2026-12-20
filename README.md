@@ -213,8 +213,9 @@ private one when connected) is not prevented.
 - Set `SEARXNG_BASE_URL` (default `http://localhost:8080`, Compose uses `http://searxng:8080`) and
   optional `SEARXNG_TIMEOUT_SECONDS`, and deploy SearXNG with JSON enabled. Compose includes a pinned
   private `searxng` service requiring `SEARXNG_SECRET`; see [docker/README.md](docker/README.md).
-- Legacy DDGS-specific work (issue #35) is superseded by the SearXNG backend; its remaining open
-  disposition is tracked in [docs/decision-log.md](docs/decision-log.md).
+- Legacy DDGS-specific work (issue #35) is superseded by the SearXNG backend and was closed by the
+  owner as superseded; the replacement search/extraction behavior is verified by the 5.0.0 live
+  check recorded in [docs/demos/2026-12-19-searxng-migration/README.md](docs/demos/2026-12-19-searxng-migration/README.md).
 
 ## Project Structure
 

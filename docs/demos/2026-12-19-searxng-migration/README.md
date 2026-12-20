@@ -90,6 +90,8 @@ docker port mcp-mixsearch
 - `get_single_web_page_content` for `https://example.com/`: `isError=false`, extracted 25 words,
   `request_id` present. `file:///etc/passwd`: `isError=true`, `error.code="url_not_allowed"` with
   safe scheme message and `request_id` (no file content).
+- Issue #35 was closed by the owner as superseded by the new backend; this live run verifies the
+  replacement search, degraded-provider diagnostics, extraction and blocked-URL behavior.
 - Teardown removed the temporary project/network/containers; the pre-existing `mcp-mixsearch`
   container remained up on host port `3002` throughout.
 - Limitations observed: upstream provider availability varies by run (the pinned trial config can

@@ -61,7 +61,8 @@ sha/digest if you need to stay on 2.0.0.
    `result_count` post-limit semantics, `partial` zero-result outcomes, `no_applicable_engine`
    retained but unreachable) may still affect strict consumers. Keep the 4.0.0 image for rollback
    with its legacy configuration; no data migration exists. Issue #35's legacy DDGS-specific fixes
-   are superseded by this migration and remain open until replacement behavior is verified.
+   are superseded by this migration and issue #35 was closed by the owner as superseded; the
+   replacement search/extraction behavior is verified by the 5.0.0 live check.
 
 ## What changed in 4.0.0 (breaking from 3.0.0)
 
