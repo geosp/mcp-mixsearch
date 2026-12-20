@@ -209,7 +209,8 @@ async def test_valid_row_resolution_timeout_and_partial_acceptance(guard):
     )
 
 
-async def test_resolution_lookahead_is_bounded(guard):
+async def test_resolution_lookahead_is_bounded(guard, caplog):
+    caplog.set_level(logging.INFO, logger="features.web_search")
     resolver = FakeResolver()
     searxng = FakeSearxng([result(f"r{i}", f"https://e.example/{i}") for i in range(40)])
     service = make_service(guard, searxng_client=searxng)
@@ -219,7 +220,50 @@ async def test_resolution_lookahead_is_bounded(guard):
     finally:
         await service.aclose()
     assert len(payload["results"]) == 5
-    assert len(resolver.calls) == 15  # limit + RESOLUTION_LOOKAHEAD
+    assert len(resolver.calls) == 15
+    assert "raw_results=40" in caplog.text
+    assert "candidates=15" in caplog.text
+    assert "skipped_beyond_window=25" in caplog.text
+
+
+async def test_service_real_client_redirect_is_search_failed_without_following(guard):
+    from features.web_search.searxng import SearxngClient
+
+    seen = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if len(seen) == 1:
+            return httpx.Response(
+                302,
+                headers={"Location": "http://169.254.169.254/latest/meta-data/"},
+                json={"results": [{"url": "https://ok.example"}]},
+            )
+        raise AssertionError("redirect target must not be requested")
+
+    searxng_http = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True)
+    guarded_http = mock_client(lambda request: httpx.Response(200, text="ok"), guard)
+    config = WebSearchConfig(searxng_base_url="http://searxng:8080", searxng_timeout_seconds=5)
+    service = WebSearchService(
+        config,
+        guard=guard,
+        http_client=guarded_http,
+        browser=FakeBrowser(),
+        searxng_http_client=searxng_http,
+    )
+    assert isinstance(service.searxng_client, SearxngClient)
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await service.search_summaries("q", SearchFilters())
+        outcome = exc.value.outcomes[0]
+        assert (outcome.status, outcome.error_code, outcome.upstream_status) == (
+            "error",
+            "unexpected_response",
+            302,
+        )
+        assert len(seen) == 1
+    finally:
+        await service.aclose()
 
 
 async def test_canonical_dedupe_merges_provenance_and_preserves_order(guard):
@@ -469,6 +513,11 @@ async def test_config_env_and_validation(monkeypatch):
         "http://host:",
         "http://host\x00",
         "http://host\x7f",
+        "http://host\x80",
+        "http://host\u009f",
+        "http://host\u200b",
+        "\nhttp://host",
+        "http://host\n",
         "not a url",
     ],
 )
@@ -522,8 +571,8 @@ async def test_info_logs_do_not_include_raw_query_or_url(guard, caplog):
 
 
 async def test_probe_budget_covers_lookahead_window_for_wrapper_urls(guard):
-    urls = [f"https://search.brave.com/go/v1/rank{i}" for i in range(12)]
-    resolver = FakeResolver(fail_urls=urls[:5])
+    urls = [f"https://search.brave.com/go/v1/rank{i}" for i in range(20)]
+    resolver = FakeResolver(fail_urls=urls[:10])
     searxng = FakeSearxng([result(f"r{i}", url) for i, url in enumerate(urls)])
     service = make_service(guard, searxng_client=searxng)
     service.resolver = resolver
@@ -532,9 +581,9 @@ async def test_probe_budget_covers_lookahead_window_for_wrapper_urls(guard):
     finally:
         await service.aclose()
     assert payload["status"] == "success"
-    assert [r["url"] for r in payload["results"]] == urls[5:10]
+    assert [r["url"] for r in payload["results"]] == urls[10:15]
     assert payload["engine_outcomes"][0]["result_count"] == 5
-    assert len(resolver.calls) == 12
+    assert resolver.calls == urls[:15]
 
 
 async def test_all_unsafe_rows_fail_as_invalid_result(guard):
@@ -575,6 +624,13 @@ async def test_mixed_malformed_valid_and_rejected_rows_log_safe_counts(guard, ca
     assert "searxng validation:" in caplog.text
     assert "raw_results=3" in caplog.text
     assert "malformed=1" in caplog.text
+    assert "valid=1" in caplog.text
+    assert "candidates=1" in caplog.text
+    assert "resolved=1" in caplog.text
+    assert "unique=1" in caplog.text
+    assert "returned=1" in caplog.text
+    assert "rejected=2" in caplog.text
+    assert "skipped_beyond_window=0" in caplog.text
     assert "validation_reasons=merged_title" in caplog.text
     assert "SECRET QUERY" not in caplog.text
     assert "https://good.example" not in caplog.text
@@ -656,17 +712,18 @@ async def test_endpoint_second_attempt_is_cut_by_remaining_deadline(guard):
         async def search(self, query, filters):
             self.calls += 1
             if self.calls == 1:
+                await asyncio.sleep(0.18)
                 raise SearchEngineRateLimitError(
                     "limited", upstream_status=429, retry_after_seconds=0
                 )
-            await asyncio.sleep(5)
+            await asyncio.sleep(2)
             return await super().search(query, filters)
 
     searxng = SlowSecond([result("late")])
     service = make_service(
         guard,
         searxng_client=searxng,
-        config=WebSearchConfig(searxng_timeout_seconds=0.2),
+        config=WebSearchConfig(searxng_timeout_seconds=0.3),
     )
     loop = asyncio.get_running_loop()
     start = loop.time()
@@ -676,7 +733,7 @@ async def test_endpoint_second_attempt_is_cut_by_remaining_deadline(guard):
     finally:
         await service.aclose()
     elapsed = loop.time() - start
-    assert elapsed < 0.6
+    assert 0.25 <= elapsed < 0.4
     assert searxng.calls == 2
     outcome = exc.value.outcomes[0]
     assert (outcome.status, outcome.error_code) == ("timeout", "timeout")
@@ -716,20 +773,29 @@ async def test_retry_delay_uses_backoff_and_caps_retry_after(
     assert exc.value.outcomes[0].error_code == "rate_limited"
 
 
-async def test_aclose_attempts_remaining_closes_when_first_raises(guard):
-    class ExplodingBackend:
+async def test_aclose_attempts_remaining_closes_when_an_earlier_close_raises(guard):
+    class ClosingSearxng:
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.closed = False
+
         async def search(self, query, filters):
             raise AssertionError
 
         async def aclose(self):
-            raise RuntimeError("close failed")
+            self.closed = True
+            if self.fail:
+                raise RuntimeError("close failed")
 
     class ClosingHttp:
-        def __init__(self):
+        def __init__(self, fail=False):
+            self.fail = fail
             self.closed = False
 
         async def aclose(self):
             self.closed = True
+            if self.fail:
+                raise RuntimeError("http close failed")
 
     class ClosingBrowser:
         def __init__(self):
@@ -738,16 +804,21 @@ async def test_aclose_attempts_remaining_closes_when_first_raises(guard):
         async def close(self):
             self.closed = True
 
-    service = make_service(guard)
-    service.searxng_client = ExplodingBackend()
-    http = ClosingHttp()
-    browser = ClosingBrowser()
-    service.http_client = http
-    service.browser = browser
-    with pytest.raises(RuntimeError):
-        await service.aclose()
-    assert http.closed is True
-    assert browser.closed is True
+    for backend_fails in (True, False):
+        service = make_service(guard)
+        original_http = service.http_client
+        await original_http.aclose()
+        backend = ClosingSearxng(fail=backend_fails)
+        http = ClosingHttp(fail=not backend_fails)
+        browser = ClosingBrowser()
+        service.searxng_client = backend
+        service.http_client = http
+        service.browser = browser
+        with pytest.raises(RuntimeError):
+            await service.aclose()
+        assert backend.closed is True
+        assert http.closed is True
+        assert browser.closed is True
 
 
 async def test_resolution_preserves_rank_order_when_later_row_finishes_first(guard):

@@ -6,6 +6,7 @@ variables when instantiated. Loading .env is handled by mcp-service-kit.
 """
 
 import os
+import unicodedata
 from urllib.parse import urlsplit, urlunsplit
 
 from mcp_service_kit import BaseServerConfig
@@ -49,7 +50,8 @@ class WebSearchConfig(BaseSettings):
             not raw
             or "?" in raw
             or "#" in raw
-            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw)
+            or any(unicodedata.category(ch) in {"Cc", "Cf", "Cs"} for ch in value)
+            or any(ch.isspace() for ch in raw)
         ):
             raise ValueError("SEARXNG_BASE_URL must be an http(s) base URL without query/fragment")
         try:

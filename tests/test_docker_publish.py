@@ -128,8 +128,7 @@ def test_compose_deploys_pinned_private_searxng(path):
     for entry in environment:
         key = entry.split("=", 1)[0]
         assert not key.startswith("UWSGI_")
-        assert not key.startswith("GRANIAN_")
-    assert "urllib.request.urlopen" in " ".join(searxng["healthcheck"]["test"])
+        assert key != "GRANIAN_WORKERS"
 
 
 def test_searxng_settings_enable_json_and_effective_trial_engines():

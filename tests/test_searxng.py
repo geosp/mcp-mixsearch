@@ -286,6 +286,17 @@ async def test_client_malformed_unresponsive_field_through_search():
     with pytest.raises(SearchEngineUnexpectedResponseError) as exc:
         await backend.search("q", SearchFilters())
     assert exc.value.upstream_status == 200
+    await backend.aclose()
+    assert client.is_closed is True
+
+
+@pytest.mark.asyncio
+async def test_unresponsive_engine_names_are_stripped():
+    parsed = parse_searxng_response(
+        {"results": [], "unresponsive_engines": [[" qwant ", "timeout"]]},
+        upstream_status=200,
+    )
+    assert parsed.unresponsive_engines == [("qwant", "timeout")]
 
 
 @pytest.mark.asyncio

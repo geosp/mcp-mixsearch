@@ -80,8 +80,8 @@ existing codes: captcha/access-denied -> `blocked`; too-many-requests -> `rate_l
 parsing/protocol/crash -> `unexpected_response`; otherwise `execution_failed`. Raw reason text is
 never exposed, and unresponsive-provider rows carry no invented status, count or retryability.
 Endpoint retries remain bounded to two attempts for retryable non-timeout failures with capped
-backoff/`Retry-After`; timeouts, malformed/redirect responses and upstream provider rows are never
-retried.
+backoff/`Retry-After` (each delay capped at the 5 s max retry delay and the remaining deadline);
+timeouts, malformed/redirect responses and upstream provider rows are never retried.
 
 Fallback decision `status`/`reason` pairs (schema compatibility values; shipped integration always
 uses the first row):
@@ -102,7 +102,7 @@ Engine error code semantics:
 | `rate_limited` | SearXNG HTTP 429 or unresponsive provider rate limit | true for SearXNG HTTP 429; false for provider rows |
 | `blocked` | SearXNG HTTP 401/403 or unresponsive provider CAPTCHA/access denied | false |
 | `unexpected_response` | SearXNG redirect/non-JSON/malformed payload or provider parsing/protocol/crash | false |
-| `http_error` | Other SearXNG HTTP 4xx/5xx (`Retry-After` honored for retryable 5xx/408) or provider HTTP error | true for SearXNG 5xx/408, else false |
+| `http_error` | Other SearXNG HTTP 4xx/5xx (`Retry-After` honored up to the 5 s max retry delay and remaining deadline for retryable 5xx/408) or provider HTTP error | true for SearXNG 5xx/408, else false |
 | `network_error` | Transport failure without a response status, or provider network/connection/SSL/proxy error | true for SearXNG transport; false for provider rows |
 | `execution_failed` | Unclassified SearXNG provider execution failure | true for SearXNG endpoint; false for provider rows |
 | `invalid_result` | All raw rows rejected as malformed/rejected/unsafe | false |
@@ -418,8 +418,8 @@ surface as protocol errors rather than tool results.
 Provider error content, structured errors and per-result extraction errors omit raw exception text,
 tracebacks, upstream bodies and secrets; extraction failures use the stable `error_code` plus
 sanitized message above. Provider-owned logs record `request_id`, per-stage `duration_ms`, safe
-tool/engine/role/status/error codes, accepted/rejected counts, extraction `result_index` and safe
-scheme+host URL identifiers; raw queries, URL paths/query/fragment/userinfo, exception text and
+tool/engine/role/status/error codes, resolved/unique/returned/rejected/skipped validation counts,
+extraction `result_index` and safe scheme+host URL identifiers; raw queries, URL paths/query/fragment/userinfo, exception text and
 secrets are never logged, and third-party `httpx`/`httpcore` URL logs and tracebacks are suppressed
 or URL-redacted.
 

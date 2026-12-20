@@ -40,7 +40,6 @@ Evidence and mechanics behind `plan.md`. The plan stays readable without this fi
 - `http error` (not `http protocol error`) -> `http_error`
 - `parsing error` / `protocol error` / `unexpected crash` -> `unexpected_response`
 - everything else -> `execution_failed`
-X
 Top-level status uses existing rules: any error outcome plus any success/empty outcome -> `partial`;
 only success -> `success`; only empty -> `empty`; no success/empty -> `search_failed`
 (`all_engines_failed`). SearXNG aggregate outcome is named `SearXNG`, counts returned unique resolved rows after limit

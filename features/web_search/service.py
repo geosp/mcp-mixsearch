@@ -147,6 +147,8 @@ def classify_engine_error(exc: BaseException) -> _EngineErrorInfo:
         )
     if isinstance(exc, SearchEngineResponseError):
         return _EngineErrorInfo("execution_failed", True, exc.upstream_status)
+    if isinstance(exc, httpx.InvalidURL):
+        return _EngineErrorInfo("execution_failed", False)
     if isinstance(exc, (httpx.HTTPError, OSError)):
         return _EngineErrorInfo("network_error", True)
     return _EngineErrorInfo("execution_failed", True)
@@ -331,9 +333,7 @@ class WebSearchService:
         valid_rows, rejected_reasons = validate_rows(response.results)
         candidates = valid_rows[: filters.limit + RESOLUTION_LOOKAHEAD]
         resolution_start = time.monotonic()
-        accepted, resolution_timeout = await self._resolve_rows(
-            candidates, probe_budget=[len(candidates)]
-        )
+        accepted, resolution_timeout = await self._resolve_rows(candidates)
         deduped = dedupe_results(accepted)
         results = deduped[: filters.limit]
         resolution_ms = (time.monotonic() - resolution_start) * 1000
@@ -388,25 +388,10 @@ class WebSearchService:
             )
         return results, status, outcomes, NO_FALLBACK
 
-    async def _resolve_rows(
-        self, rows: List[SearchResult], probe_budget: Optional[List[int]] = None
-    ) -> Tuple[List[SearchResult], bool]:
+    async def _resolve_rows(self, rows: List[SearchResult]) -> Tuple[List[SearchResult], bool]:
         if not rows:
             return [], False
-        selected: List[SearchResult] = []
-        for result in rows:
-            try:
-                needs_probe = self.resolver.needs_network_probe(result.url)
-            except Exception:
-                continue
-            if probe_budget is not None and needs_probe:
-                if probe_budget[0] <= 0:
-                    continue
-                probe_budget[0] -= 1
-            selected.append(result)
-        if not selected:
-            return [], False
-        tasks = [asyncio.create_task(self._resolve_one(result)) for result in selected]
+        tasks = [asyncio.create_task(self._resolve_one(result)) for result in rows]
         try:
             done, pending = await asyncio.wait(tasks, timeout=self.url_resolution_timeout)
         except BaseException:

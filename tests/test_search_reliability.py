@@ -169,23 +169,29 @@ async def test_blocked_unexpected_and_timeout_are_not_retried(guard):
         assert (outcome.status, outcome.error_code, outcome.retryable) == expected
 
 
-async def test_retry_after_larger_than_deadline_skips_retry_and_keeps_diagnostic(caplog, guard):
+async def test_retry_after_larger_than_deadline_skips_retry_and_keeps_diagnostic(
+    monkeypatch, guard
+):
+    delays = []
+
+    async def fake_sleep(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr("features.web_search.service.asyncio.sleep", fake_sleep)
     searxng = FakeSearxng(
         error=SearchEngineRateLimitError("limited", upstream_status=429, retry_after_seconds=10)
     )
     service = make_service(
-        guard, searxng_client=searxng, config=WebSearchConfig(searxng_timeout_seconds=0.05)
+        guard, searxng_client=searxng, config=WebSearchConfig(searxng_timeout_seconds=1.0)
     )
-    caplog.set_level(logging.WARNING, logger="features.web_search")
-    loop = asyncio.get_running_loop()
-    start = loop.time()
+    service.retry_max_delay_seconds = 5.0
     try:
         with pytest.raises(SearchExecutionError) as exc:
             await service.search_summaries("q", SearchFilters(limit=1))
     finally:
         await service.aclose()
-    assert loop.time() - start < 0.5
     assert searxng.calls == 1
+    assert delays == []
     outcome = exc.value.outcomes[0]
     assert (outcome.error_code, outcome.retryable, outcome.upstream_status) == (
         "rate_limited",
