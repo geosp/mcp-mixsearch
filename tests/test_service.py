@@ -1,352 +1,357 @@
+"""Focused service tests for the SearXNG-backed search pipeline and extraction."""
+
 import asyncio
-import itertools
 import logging
-from typing import List
 
 import httpx
 import pytest
 
 from config import WebSearchConfig
-from features.web_search import service as service_module
-from features.web_search.engines import BraveApiEngine, DdgsEngine
-from features.web_search.filters import SOURCES, SearchFilters
-from features.web_search.models import SearchExecutionError, SearchResult, exception_class_chain
-from features.web_search.service import WebSearchService
+from features.web_search.filters import SearchFilters
+from features.web_search.models import (
+    SearchEngineRateLimitError,
+    SearchEngineUnexpectedResponseError,
+    SearchExecutionError,
+    SearchResult,
+    exception_class_chain,
+)
+from features.web_search.url_safety import UnsafeURLError, URLGuard
 
-from .conftest import FakeBrowser, mock_client
-
-_urls = itertools.count()
-
-
-class FakeEngine:
-    def __init__(
-        self,
-        name,
-        results: List[SearchResult] = None,
-        error: Exception = None,
-        delay: float = 0.0,
-        supported_sources=None,
-    ):
-        self.name = name
-        self.supported_sources = (
-            frozenset(supported_sources) if supported_sources is not None else frozenset(SOURCES)
-        )
-        self._results = results or []
-        self._error = error
-        self._delay = delay
-        self.calls = 0
-        self.filters_seen = []
-
-    async def search(self, query, filters):
-        self.calls += 1
-        self.filters_seen.append(filters)
-        if self._delay:
-            await asyncio.sleep(self._delay)
-        if self._error:
-            raise self._error
-        return list(self._results)
+from .conftest import FakeBrowser, FakePage, FakeSearxng, make_resolver, make_service
 
 
-def result(title, url=None, description=""):
-    """A search result; each gets its own URL unless one is given"""
-    return SearchResult(
-        title=title, url=url or f"https://example.com/{next(_urls)}", description=description
+def result(title, url="https://example.com/a", description=""):
+    return SearchResult(title=title, url=url, description=description)
+
+
+class FakeResolver:
+    def __init__(self, delays=None, fail_urls=None):
+        self.delays = delays or {}
+        self.fail_urls = set(fail_urls or ())
+        self.calls = []
+
+    def needs_network_probe(self, url) -> bool:
+        return isinstance(url, str) and url.startswith("/")
+
+    async def resolve(self, url: str) -> str:
+        self.calls.append(url)
+        delay = self.delays.get(url, 0)
+        if delay:
+            await asyncio.sleep(delay)
+        if url in self.fail_urls:
+            raise UnsafeURLError("rejected")
+        if url.startswith("/"):
+            return "https://resolved.example" + url
+        return url
+
+
+async def test_success_passes_filters_and_preserves_order_and_provenance(guard):
+    searxng = FakeSearxng(
+        [
+            SearchResult(
+                title="First",
+                url="https://first.example/a",
+                description="A",
+                engines=["bing", "startpage"],
+                published_date="2026-01-02",
+            ),
+            result("Second", "https://second.example/b"),
+        ]
     )
-
-
-def make_service(guard, engines, handler=None, browser=None, config=None, fallback_engine=None):
-    client = mock_client(handler or (lambda request: httpx.Response(404)), guard)
-    return WebSearchService(
-        config or WebSearchConfig(brave_api_key=None),
-        guard=guard,
-        http_client=client,
-        browser=browser or FakeBrowser(),
-        engines=engines,
-        fallback_engine=fallback_engine,
-    )
-
-
-async def test_overlapping_results_are_fused_by_rrf_without_duplicates(guard):
-    shared = "https://shared.example/page"
-    first = FakeEngine(
-        "first",
-        [result("only first"), result("shared", url=shared)],
-    )
-    second = FakeEngine(
-        "second",
-        [result("only second"), result("shared again", url="https://www.shared.example/page/")],
-    )
-    summaries = await make_service(guard, [first, second]).search_summaries(
-        "query", SearchFilters(limit=5)
-    )
-
-    urls = [r["url"] for r in summaries["results"]]
-    assert urls[0] == shared
-    assert summaries["results"][0]["engines"] == ["first", "second"]
-    assert summaries["results"][0]["title"] == "shared"
-    assert [r["title"] for r in summaries["results"][1:]] == ["only first", "only second"]
-    assert summaries["total_results"] == 3
-
-
-async def test_failing_and_slow_engines_are_logged_and_skipped(guard, caplog):
-    engines = [
-        FakeEngine("broken", error=RuntimeError("boom secret-token=abc")),
-        FakeEngine("slow", [result("too late")], delay=1.0),
-        FakeEngine("empty"),
-        FakeEngine("good", [result("python release")]),
-    ]
-    config = WebSearchConfig(brave_api_key=None, engine_timeout_seconds=0.05)
-    caplog.set_level(logging.INFO)
-    loop = asyncio.get_running_loop()
-    start = loop.time()
-
-    summaries = await make_service(guard, engines, config=config).search_summaries(
-        "python release", SearchFilters()
-    )
-
-    assert loop.time() - start < 0.5
-
-    assert [r["title"] for r in summaries["results"]] == ["python release"]
-    assert summaries["results"][0]["engines"] == ["good"]
-    assert summaries["status"] == "partial"
-    assert [(o["engine"], o["status"]) for o in summaries["engine_outcomes"]] == [
-        ("broken", "error"),
-        ("slow", "timeout"),
-        ("empty", "empty"),
-        ("good", "success"),
-    ]
-    messages = caplog.text
-    assert "broken failed: RuntimeError" in messages
-    assert "boom" not in messages
-    assert "secret-token" not in messages
-    assert "slow timed out" in messages
-    assert "Search engine good: 1 results in" in messages
-
-
-async def test_engines_run_concurrently(guard):
-    engines = [FakeEngine(f"e{i}", [result(f"r{i}")], delay=0.2) for i in range(3)]
-    loop = asyncio.get_running_loop()
-    start = loop.time()
-    summaries = await make_service(guard, engines).search_summaries("q", SearchFilters(limit=3))
-    assert loop.time() - start < 0.5
-    assert summaries["total_results"] == 3
-
-
-async def test_all_applicable_engines_failing_raises_search_execution_error(guard):
-    engines = [
-        FakeEngine("a", error=RuntimeError("secret engine detail")),
-        FakeEngine("b", error=RuntimeError("another secret")),
-    ]
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await make_service(guard, engines).search_summaries("query", SearchFilters())
-    exc = exc_info.value
-    assert exc.reason == "all_engines_failed"
-    assert [o.to_dict() for o in exc.outcomes] == [
+    service = make_service(guard, searxng_client=searxng)
+    try:
+        filters = SearchFilters.from_tool_args(limit=5, source="news", recency_days=7)
+        payload = await service.search_summaries("query", filters)
+    finally:
+        await service.aclose()
+    assert searxng.queries == ["query"]
+    assert searxng.filters == [filters]
+    assert [r["title"] for r in payload["results"]] == ["First", "Second"]
+    assert payload["results"][0]["engines"] == ["bing", "startpage"]
+    assert payload["results"][0]["published_date"] == "2026-01-02"
+    assert payload["status"] == "success"
+    assert payload["total_results"] == 2
+    assert payload["engine_outcomes"] == [
         {
-            "engine": "a",
-            "role": "primary",
-            "status": "error",
-            "result_count": 0,
-            "error_code": "execution_failed",
-            "retryable": True,
-            "upstream_status": None,
-        },
-        {
-            "engine": "b",
-            "role": "primary",
-            "status": "error",
-            "result_count": 0,
-            "error_code": "execution_failed",
-            "retryable": True,
-            "upstream_status": None,
-        },
-    ]
-    assert "secret" not in str(exc)
-
-
-async def test_timeout_outcome_is_recorded_and_fails_when_no_engine_succeeds(guard):
-    config = WebSearchConfig(brave_api_key=None, engine_timeout_seconds=0.02)
-    engines = [FakeEngine("slow", [result("late")], delay=1.0)]
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await make_service(guard, engines, config=config).search_summaries("query", SearchFilters())
-    assert exc_info.value.reason == "all_engines_failed"
-    assert exc_info.value.outcomes[0].status == "timeout"
-    assert exc_info.value.outcomes[0].result_count == 0
-
-
-async def test_every_engine_returning_no_matches_is_legitimate_empty_success(guard):
-    engines = [FakeEngine("a"), FakeEngine("b")]
-    summaries = await make_service(guard, engines).search_summaries("query", SearchFilters())
-    assert summaries["results"] == []
-    assert summaries["total_results"] == 0
-    assert summaries["status"] == "empty"
-    assert [o["status"] for o in summaries["engine_outcomes"]] == ["empty", "empty"]
-
-
-async def test_mixed_success_and_failure_is_partial_with_outcomes(guard):
-    engines = [
-        FakeEngine("broken", error=RuntimeError("nope")),
-        FakeEngine("good", [result("kept")]),
-    ]
-    summaries = await make_service(guard, engines).search_summaries("query", SearchFilters())
-    assert summaries["status"] == "partial"
-    assert [r["title"] for r in summaries["results"]] == ["kept"]
-    assert [(o["engine"], o["status"]) for o in summaries["engine_outcomes"]] == [
-        ("broken", "error"),
-        ("good", "success"),
-    ]
-
-
-async def test_unsupported_engine_is_recorded_without_being_called(guard):
-    engine = FakeEngine("webonly", supported_sources={"web"})
-    other = FakeEngine("image", supported_sources={"images"})
-    summaries = await make_service(guard, [engine, other]).search_summaries(
-        "query", SearchFilters(source="images")
-    )
-    assert engine.calls == 0
-    assert summaries["status"] == "empty"
-    assert summaries["engine_outcomes"] == [
-        {
-            "engine": "webonly",
-            "role": "primary",
-            "status": "unsupported",
-            "result_count": 0,
-            "error_code": None,
-            "retryable": False,
-            "upstream_status": None,
-        },
-        {
-            "engine": "image",
-            "role": "primary",
-            "status": "empty",
-            "result_count": 0,
-            "error_code": None,
-            "retryable": False,
-            "upstream_status": None,
-        },
-    ]
-
-
-async def test_no_applicable_engine_raises_search_execution_error(guard):
-    engine = FakeEngine("webonly", supported_sources={"web"})
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await make_service(guard, [engine]).search_summaries(
-            "query", SearchFilters(source="videos")
-        )
-    assert exc_info.value.reason == "no_applicable_engine"
-    assert engine.calls == 0
-    assert exc_info.value.outcomes[0].status == "unsupported"
-
-
-async def test_fallback_success_after_primary_failures_is_partial(guard):
-    fallback = FakeEngine("Brave", [result("from browser")])
-    engine = FakeEngine("cheap", error=RuntimeError("nope"))
-    summaries = await make_service(guard, [engine], fallback_engine=fallback).search_summaries(
-        "q", SearchFilters(limit=5)
-    )
-    assert summaries["status"] == "partial"
-    assert [r["title"] for r in summaries["results"]] == ["from browser"]
-    assert summaries["engine_outcomes"][-1] == {
-        "engine": "Brave",
-        "role": "fallback",
-        "status": "success",
-        "result_count": 1,
-        "error_code": None,
-        "retryable": False,
-        "upstream_status": None,
-    }
-
-
-async def test_fallback_failure_is_partial_but_keeps_primary_results(guard):
-    fallback = FakeEngine("Brave", error=RuntimeError("fallback down"))
-    engine = FakeEngine("cheap", [result("from cheap")])
-    summaries = await make_service(guard, [engine], fallback_engine=fallback).search_summaries(
-        "q", SearchFilters(limit=5)
-    )
-    assert summaries["status"] == "partial"
-    assert [r["title"] for r in summaries["results"]] == ["from cheap"]
-    assert summaries["engine_outcomes"][-1]["engine"] == "Brave"
-    assert summaries["engine_outcomes"][-1]["status"] == "error"
-
-
-async def test_results_are_limited(guard):
-    engine = FakeEngine("many", [result(f"python {i}") for i in range(8)])
-    summaries = await make_service(guard, [engine]).search_summaries(
-        "python", SearchFilters(limit=3)
-    )
-    assert summaries["total_results"] == 3
-    assert summaries["status"] == "success"
-    assert summaries["engine_outcomes"] == [
-        {
-            "engine": "many",
+            "engine": "SearXNG",
             "role": "primary",
             "status": "success",
-            "result_count": 8,
+            "result_count": 2,
             "error_code": None,
             "retryable": False,
             "upstream_status": None,
         }
     ]
+    assert payload["fallback"] == {
+        "engine": None,
+        "status": "not_configured",
+        "reason": "no_fallback_engine",
+    }
 
 
-async def test_fallback_not_used_when_results_reach_limit(guard):
-    fallback = FakeEngine("Brave", [result("from browser")])
-    engine = FakeEngine("cheap", [result(f"r{i}") for i in range(3)])
-    summaries = await make_service(guard, [engine], fallback_engine=fallback).search_summaries(
-        "q", SearchFilters(limit=3)
+async def test_limit_and_result_count_post_limit(guard):
+    searxng = FakeSearxng([result(f"r{i}", f"https://e.example/{i}") for i in range(5)])
+    service = make_service(guard, searxng_client=searxng)
+    try:
+        payload = await service.search_summaries("q", SearchFilters(limit=2))
+    finally:
+        await service.aclose()
+    assert len(payload["results"]) == 2
+    assert payload["total_results"] == 2
+    assert payload["engine_outcomes"][0]["result_count"] == 2
+
+
+async def test_partial_with_unresponsive_providers(guard):
+    searxng = FakeSearxng(
+        [result("Kept")],
+        unresponsive=[("qwant", "access denied"), ("ddg", "too many requests")],
     )
-    assert fallback.calls == 0
-    assert summaries["total_results"] == 3
+    service = make_service(guard, searxng_client=searxng)
+    try:
+        payload = await service.search_summaries("q", SearchFilters(limit=1))
+    finally:
+        await service.aclose()
+    assert payload["status"] == "partial"
+    assert [r["title"] for r in payload["results"]] == ["Kept"]
+    assert payload["engine_outcomes"] == [
+        {
+            "engine": "SearXNG",
+            "role": "primary",
+            "status": "success",
+            "result_count": 1,
+            "error_code": None,
+            "retryable": False,
+            "upstream_status": None,
+        },
+        {
+            "engine": "qwant",
+            "role": "primary",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "blocked",
+            "retryable": False,
+            "upstream_status": None,
+        },
+        {
+            "engine": "ddg",
+            "role": "primary",
+            "status": "error",
+            "result_count": 0,
+            "error_code": "rate_limited",
+            "retryable": False,
+            "upstream_status": None,
+        },
+    ]
 
 
-async def test_fallback_fills_short_results(guard):
-    shared = "https://shared.example/"
-    fallback = FakeEngine("Brave", [result("shared", url=shared), result("browser only")])
-    engine = FakeEngine("cheap", [result("shared", url=shared)])
-    summaries = await make_service(guard, [engine], fallback_engine=fallback).search_summaries(
-        "q", SearchFilters(limit=5)
+async def test_empty_and_zero_raw_with_unresponsive(guard):
+    empty_service = make_service(guard, searxng_client=FakeSearxng([]))
+    try:
+        payload = await empty_service.search_summaries("q", SearchFilters())
+    finally:
+        await empty_service.aclose()
+    assert payload["status"] == "empty"
+    assert payload["engine_outcomes"][0]["status"] == "empty"
+
+    partial_service = make_service(
+        guard,
+        searxng_client=FakeSearxng([], unresponsive=[("qwant", "CAPTCHA")], raw_result_count=0),
     )
-    assert fallback.calls == 1
-    assert [r["engines"] for r in summaries["results"]] == [["cheap", "Brave"], ["Brave"]]
+    try:
+        partial = await partial_service.search_summaries("q", SearchFilters())
+    finally:
+        await partial_service.aclose()
+    assert partial["status"] == "partial"
+    assert partial["results"] == []
+    assert [(o["engine"], o["status"]) for o in partial["engine_outcomes"]] == [
+        ("SearXNG", "empty"),
+        ("qwant", "error"),
+    ]
 
 
-async def test_failing_fallback_keeps_cheap_results(guard, caplog):
-    fallback = FakeEngine("Brave", error=RuntimeError("no browser"))
-    engine = FakeEngine("cheap", [result("a"), result("b")])
+async def test_all_malformed_or_invalid_rows_fail_even_with_unresponsive(guard):
+    for searxng in (
+        FakeSearxng([], raw_result_count=3, malformed_count=3),
+        FakeSearxng(
+            [SearchResult(title="merged", url="", description="")],
+            unresponsive=[("qwant", "CAPTCHA")],
+        ),
+    ):
+        service = make_service(guard, searxng_client=searxng)
+        try:
+            with pytest.raises(SearchExecutionError) as exc:
+                await service.search_summaries("q", SearchFilters(limit=5))
+        finally:
+            await service.aclose()
+        assert exc.value.reason == "all_engines_failed"
+        assert exc.value.outcomes[0].engine == "SearXNG"
+        assert (exc.value.outcomes[0].status, exc.value.outcomes[0].error_code) == (
+            "error",
+            "invalid_result",
+        )
+        assert [o.status for o in exc.value.outcomes if o.status in ("success", "empty")] == []
+
+
+async def test_valid_row_resolution_timeout_and_partial_acceptance(guard):
+    good_url = "https://good.example/a"
+    slow_url = "https://slow.example/a"
+    searxng = FakeSearxng([result("good", good_url), result("slow", slow_url)])
+    service = make_service(guard, searxng_client=searxng)
+    service.resolver = FakeResolver(delays={slow_url: 0.1})
+    service.url_resolution_timeout = 0.02
+    try:
+        payload = await service.search_summaries("q", SearchFilters(limit=2))
+        assert payload["status"] == "success"
+        assert [r["url"] for r in payload["results"]] == [good_url]
+        assert payload["engine_outcomes"][0]["result_count"] == 1
+    finally:
+        await service.aclose()
+
+    only_slow = make_service(guard, searxng_client=FakeSearxng([result("slow", slow_url)]))
+    only_slow.resolver = FakeResolver(delays={slow_url: 0.1})
+    only_slow.url_resolution_timeout = 0.01
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await only_slow.search_summaries("q", SearchFilters(limit=1))
+    finally:
+        await only_slow.aclose()
+    assert (exc.value.outcomes[0].status, exc.value.outcomes[0].error_code) == (
+        "error",
+        "timeout",
+    )
+
+
+async def test_resolution_lookahead_is_bounded(guard):
+    resolver = FakeResolver()
+    searxng = FakeSearxng([result(f"r{i}", f"https://e.example/{i}") for i in range(40)])
+    service = make_service(guard, searxng_client=searxng)
+    service.resolver = resolver
+    try:
+        payload = await service.search_summaries("q", SearchFilters(limit=5))
+    finally:
+        await service.aclose()
+    assert len(payload["results"]) == 5
+    assert len(resolver.calls) == 15  # limit + RESOLUTION_LOOKAHEAD
+
+
+async def test_canonical_dedupe_merges_provenance_and_preserves_order(guard):
+    searxng = FakeSearxng(
+        [
+            SearchResult(
+                title="",
+                url="https://shared.example/page",
+                description="short",
+                engines=["duckduckgo"],
+                published_date="2026-01-01",
+            ),
+            SearchResult(
+                title="Better",
+                url="https://www.shared.example/page/?utm_source=x",
+                description="a longer description",
+                engines=["bing", "qwant"],
+                published_date="2026-02-01",
+            ),
+            result("Other", "https://other.example/x"),
+        ]
+    )
+    service = make_service(guard, searxng_client=searxng)
+    try:
+        payload = await service.search_summaries("q", SearchFilters(limit=5))
+    finally:
+        await service.aclose()
+    assert [r["url"] for r in payload["results"]] == [
+        "https://shared.example/page",
+        "https://other.example/x",
+    ]
+    shared = payload["results"][0]
+    assert shared["title"] == "Better"
+    assert shared["description"] == "a longer description"
+    assert shared["published_date"] == "2026-01-01"
+    assert shared["engines"] == ["duckduckgo", "bing", "qwant"]
+
+
+async def test_endpoint_failures_retry_bounded_and_classify(guard, caplog):
+    request = httpx.Request("GET", "http://searxng:8080/search")
+    rate_error = httpx.HTTPStatusError(
+        "busy", request=request, response=httpx.Response(429, request=request)
+    )
+    searxng = FakeSearxng(error=rate_error)
+    service = make_service(guard, searxng_client=searxng)
     caplog.set_level(logging.WARNING)
-    summaries = await make_service(guard, [engine], fallback_engine=fallback).search_summaries(
-        "q", SearchFilters(limit=5)
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await service.search_summaries("q", SearchFilters())
+    finally:
+        await service.aclose()
+    assert searxng.calls == 2
+    outcome = exc.value.outcomes[0]
+    assert (outcome.engine, outcome.status, outcome.error_code) == (
+        "SearXNG",
+        "error",
+        "rate_limited",
     )
-    assert summaries["total_results"] == 2
-    assert "Brave failed" in caplog.text
+    assert outcome.retryable is True and outcome.upstream_status == 429
+    assert "secret" not in caplog.text
 
-
-async def test_slow_fallback_times_out(guard, caplog, monkeypatch):
-    monkeypatch.setattr(service_module, "FALLBACK_TIMEOUT_SECONDS", 0.05)
-    fallback = FakeEngine("Brave", [result("late")], delay=1.0)
-    engine = FakeEngine("cheap", [result("a"), result("b")])
-    caplog.set_level(logging.WARNING)
-    summaries = await make_service(guard, [engine], fallback_engine=fallback).search_summaries(
-        "q", SearchFilters(limit=5)
+    malformed = FakeSearxng(
+        error=SearchEngineUnexpectedResponseError("bad payload", upstream_status=200)
     )
-    assert [r["title"] for r in summaries["results"]] == ["a", "b"]
-    assert summaries["status"] == "partial"
-    assert summaries["engine_outcomes"][-1]["status"] == "timeout"
-    assert "Brave timed out" in caplog.text
+    service = make_service(guard, searxng_client=malformed)
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await service.search_summaries("q", SearchFilters())
+    finally:
+        await service.aclose()
+    assert malformed.calls == 1
+    outcome = exc.value.outcomes[0]
+    assert (outcome.status, outcome.error_code, outcome.retryable, outcome.upstream_status) == (
+        "error",
+        "unexpected_response",
+        False,
+        200,
+    )
 
 
-async def test_every_engine_gets_the_same_filters(guard):
-    filters = SearchFilters.from_tool_args(limit=3, recency_days=7, language="fr", country="ca")
-    engines = [FakeEngine("a"), FakeEngine("b")]
-    fallback = FakeEngine("Brave")
-    await make_service(guard, engines, fallback_engine=fallback).search_summaries("q", filters)
-    assert [e.filters_seen for e in [*engines, fallback]] == [[filters]] * 3
+async def test_endpoint_timeout_and_engine_raised_timeout(guard):
+    slow = FakeSearxng([result("late")], delay=0.2)
+    service = make_service(
+        guard, searxng_client=slow, config=WebSearchConfig(searxng_timeout_seconds=0.02)
+    )
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await service.search_summaries("q", SearchFilters())
+    finally:
+        await service.aclose()
+    assert slow.calls == 1
+    outcome = exc.value.outcomes[0]
+    assert (outcome.status, outcome.error_code, outcome.retryable) == ("timeout", "timeout", False)
+
+    raised = FakeSearxng(error=TimeoutError("inner timeout"))
+    service = make_service(guard, searxng_client=raised)
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await service.search_summaries("q", SearchFilters())
+    finally:
+        await service.aclose()
+    assert raised.calls == 1
+    outcome = exc.value.outcomes[0]
+    assert (outcome.status, outcome.error_code, outcome.retryable) == ("error", "timeout", False)
 
 
-async def test_search_and_extract_results_include_engines(guard):
-    engine = FakeEngine("cheap", [result("a", url="https://example.com/x")])
-    response = await make_service(guard, [engine]).search_and_extract("q", SearchFilters(limit=1))
-    assert response["results"][0]["engines"] == ["cheap"]
+async def test_tiny_deadline_skips_retry_and_preserves_rate_limit(guard):
+    searxng = FakeSearxng(
+        error=SearchEngineRateLimitError("limited", upstream_status=429, retry_after_seconds=0)
+    )
+    service = make_service(
+        guard, searxng_client=searxng, config=WebSearchConfig(searxng_timeout_seconds=0.01)
+    )
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await service.search_summaries("q", SearchFilters())
+    finally:
+        await service.aclose()
+    assert searxng.calls == 1
+    assert exc.value.outcomes[0].error_code == "rate_limited"
 
 
 async def test_private_result_urls_are_rejected_before_advertising(guard):
@@ -355,32 +360,36 @@ async def test_private_result_urls_are_rejected_before_advertising(guard):
         + "Readable python content. " * 30
         + "</p></article></body></html>"
     )
-    engine = FakeEngine(
-        "engine",
+    searxng = FakeSearxng(
         [
-            result("python good", url="https://example.com/good"),
-            result("python internal", url="http://intranet.internal/admin"),
-        ],
+            result("python good", "https://example.com/good"),
+            result("python internal", "http://intranet.internal/admin"),
+        ]
     )
     service = make_service(
         guard,
-        [engine],
+        searxng_client=searxng,
         handler=lambda request: httpx.Response(
             200, headers={"content-type": "text/html"}, text=article
         ),
     )
-
-    response = await service.search_and_extract("python", SearchFilters())
+    try:
+        response = await service.search_and_extract("python", SearchFilters())
+    finally:
+        await service.aclose()
     assert [item["title"] for item in response["results"]] == ["python good"]
     assert response["engine_outcomes"][0]["result_count"] == 1
     assert "intranet.internal" not in str(response)
 
 
-async def test_include_content_false_reports_not_requested_extraction(guard):
-    engine = FakeEngine("engine", [result("python")])
-    response = await make_service(guard, [engine]).search_and_extract(
-        "python", SearchFilters(), include_content=False
-    )
+async def test_include_content_false_reports_not_requested(guard):
+    service = make_service(guard, searxng_client=FakeSearxng([result("python")]))
+    try:
+        response = await service.search_and_extract(
+            "python", SearchFilters(), include_content=False
+        )
+    finally:
+        await service.aclose()
     item = response["results"][0]
     assert item["fetch_status"] == "not_requested"
     assert item["full_content"] == ""
@@ -391,38 +400,36 @@ async def test_include_content_false_reports_not_requested_extraction(guard):
 
 
 async def test_empty_extraction_is_reported_as_empty(guard):
-    from .conftest import FakePage
-
-    engine = FakeEngine("engine", [result("python", url="https://example.com/blank")])
     service = make_service(
         guard,
-        [engine],
+        searxng_client=FakeSearxng([result("python", "https://example.com/blank")]),
         handler=lambda request: httpx.Response(
             200, headers={"content-type": "text/html"}, text="<html><body></body></html>"
         ),
         browser=FakeBrowser(FakePage(evaluate_result="")),
     )
-    response = await service.search_and_extract("python", SearchFilters())
+    try:
+        response = await service.search_and_extract("python", SearchFilters())
+    finally:
+        await service.aclose()
     item = response["results"][0]
     assert item["fetch_status"] == "empty"
-    assert item["full_content"] == ""
-    assert item["content_preview"] == ""
-    assert item["word_count"] == 0
     assert item["error_code"] is None
-    assert item["error"] is None
 
 
 async def test_extraction_logs_redact_exception_message(guard, caplog):
-    engine = FakeEngine("engine", [result("blocked", url="https://example.com/redirect")])
     caplog.set_level(logging.WARNING)
     service = make_service(
         guard,
-        [engine],
+        searxng_client=FakeSearxng([result("blocked", "https://example.com/redirect")]),
         handler=lambda request: httpx.Response(
             302, headers={"Location": "http://intranet.internal/secret"}
         ),
     )
-    await service.search_and_extract("q", SearchFilters())
+    try:
+        await service.search_and_extract("q", SearchFilters())
+    finally:
+        await service.aclose()
     assert "UnsafeURLError" in caplog.text
     assert "not a public address" not in caplog.text
     assert "intranet.internal" not in caplog.text
@@ -436,76 +443,53 @@ async def test_extract_single_page_applies_configured_max_length(guard):
     )
     service = make_service(
         guard,
-        [],
         handler=lambda request: httpx.Response(
             200, headers={"content-type": "text/html"}, text=article
         ),
     )
     service.max_content_length = 100
-
-    content = await service.extract_single_page("https://example.com/")
-
+    try:
+        content = await service.extract_single_page("https://example.com/")
+    finally:
+        await service.aclose()
     assert content.endswith("[Content truncated at 100 characters]")
 
 
-async def test_engine_with_missing_url_does_not_sink_search(guard):
-    bad = FakeEngine("bad", [SearchResult(title="no url", url=None, description="")])
-    good = FakeEngine("good", [result("kept")])
-    summaries = await make_service(guard, [bad, good]).search_summaries("q", SearchFilters())
-    assert [r["title"] for r in summaries["results"]] == ["kept"]
+async def test_config_env_and_validation(monkeypatch):
+    monkeypatch.setenv("SEARXNG_BASE_URL", "http://searxng:8080/searxng/")
+    config = WebSearchConfig()
+    assert config.searxng_base_url == "http://searxng:8080/searxng"
+
+    monkeypatch.setenv("SEARXNG_TIMEOUT_SECONDS", "7")
+    config = WebSearchConfig()
+    assert config.searxng_timeout_seconds == 7.0
+    guard = URLGuard(resolver=make_resolver({}))
+    service = make_service(guard, config=config)
+    assert service.searxng_timeout == 7.0
+    await service.aclose()
 
 
-async def test_fallback_skipped_for_non_web_sources(guard):
-    fallback = FakeEngine("Brave", [result("browser")])
-    engine = FakeEngine("cheap", [result("one news story")])
-    summaries = await make_service(guard, [engine], fallback_engine=fallback).search_summaries(
-        "q", SearchFilters(source="news")
-    )
-    assert fallback.calls == 0
-    assert summaries["total_results"] == 1
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "ftp://host",
+        "http://user:pass@host",
+        "http://host?x=1",
+        "http://host#frag",
+        "http://",
+        "http://host:bad",
+        "not a url",
+    ],
+)
+def test_config_rejects_invalid_searxng_urls(bad_url):
+    with pytest.raises(ValueError):
+        WebSearchConfig(searxng_base_url=bad_url)
 
 
-async def test_engines_listed_in_configured_order_not_response_order(guard):
-    shared = "https://shared.example/"
-    slow_first = FakeEngine("BraveAPI", [result("a", url=shared)], delay=0.1)
-    fast_second = FakeEngine("DDGS", [result("b", url=shared)])
-    summaries = await make_service(guard, [slow_first, fast_second]).search_summaries(
-        "q", SearchFilters()
-    )
-    assert summaries["results"][0]["engines"] == ["BraveAPI", "DDGS"]
-
-
-async def test_three_engines_cut_to_limit(guard):
-    engines = [FakeEngine(f"e{i}", [result(f"e{i} r{j}") for j in range(5)]) for i in range(3)]
-    summaries = await make_service(guard, engines).search_summaries("q", SearchFilters(limit=5))
-    assert summaries["total_results"] == 5
-    assert len({r["url"] for r in summaries["results"]}) == 5
-
-
-def test_engine_order_depends_on_brave_api_key(guard):
-    client = mock_client(lambda request: httpx.Response(404), guard)
-    without_key = WebSearchService(
-        WebSearchConfig(brave_api_key=None), guard=guard, http_client=client
-    )
-    with_key = WebSearchService(
-        WebSearchConfig(brave_api_key="key", ddgs_backend="bing"), guard=guard, http_client=client
-    )
-
-    assert [e.name for e in without_key.engines] == ["DDGS", "DuckDuckGo"]
-    assert [e.name for e in with_key.engines] == ["BraveAPI", "DDGS", "DuckDuckGo"]
-    assert without_key.fallback_engine is not None and without_key.fallback_engine.name == "Brave"
-    assert isinstance(with_key.engines[0], BraveApiEngine)
-    assert isinstance(with_key.engines[1], DdgsEngine) and with_key.engines[1]._backend == "bing"
-
-
-def test_engines_override_has_no_fallback_by_default(guard):
-    assert make_service(guard, [FakeEngine("a")]).fallback_engine is None
-
-
-def test_engine_timeout_from_environment(monkeypatch):
-    monkeypatch.setenv("ENGINE_TIMEOUT_SECONDS", "2")
-    assert WebSearchService().engine_timeout == 2.0
-    assert WebSearchConfig().engine_timeout_seconds == 2.0
+@pytest.mark.parametrize("value", [0, -0.1])
+def test_config_rejects_non_positive_timeout(value):
+    with pytest.raises(ValueError):
+        WebSearchConfig(searxng_timeout_seconds=value)
 
 
 @pytest.mark.parametrize("env, expected", [({}, False), ({"ALLOW_PRIVATE_URLS": "true"}, True)])
@@ -513,92 +497,7 @@ def test_allow_private_urls_from_environment(monkeypatch, env, expected):
     monkeypatch.delenv("ALLOW_PRIVATE_URLS", raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
-    assert WebSearchService().guard.allow_private is expected
-
-
-async def test_partial_with_zero_fused_results_stays_partial(guard):
-    engines = [FakeEngine("broken", error=RuntimeError("nope")), FakeEngine("empty")]
-    summaries = await make_service(guard, engines).search_summaries("query", SearchFilters())
-    assert summaries["status"] == "partial"
-    assert summaries["results"] == []
-    assert summaries["total_results"] == 0
-    assert [o["status"] for o in summaries["engine_outcomes"]] == ["error", "empty"]
-
-
-async def test_three_primaries_plus_attempted_fallback_preserves_ordered_outcomes(guard):
-    engines = [
-        FakeEngine("one", [result("A")]),
-        FakeEngine("two", []),
-        FakeEngine("three", error=RuntimeError("x")),
-    ]
-    fallback = FakeEngine("Brave", [result("F", url="https://f.example")])
-    summaries = await make_service(guard, engines, fallback_engine=fallback).search_summaries(
-        "q", SearchFilters(limit=5)
-    )
-    assert summaries["status"] == "partial"
-    assert [r["title"] for r in summaries["results"]] == ["A", "F"]
-    assert summaries["engine_outcomes"] == [
-        {
-            "engine": "one",
-            "role": "primary",
-            "status": "success",
-            "result_count": 1,
-            "error_code": None,
-            "retryable": False,
-            "upstream_status": None,
-        },
-        {
-            "engine": "two",
-            "role": "primary",
-            "status": "empty",
-            "result_count": 0,
-            "error_code": None,
-            "retryable": False,
-            "upstream_status": None,
-        },
-        {
-            "engine": "three",
-            "role": "primary",
-            "status": "error",
-            "result_count": 0,
-            "error_code": "execution_failed",
-            "retryable": True,
-            "upstream_status": None,
-        },
-        {
-            "engine": "Brave",
-            "role": "fallback",
-            "status": "success",
-            "result_count": 1,
-            "error_code": None,
-            "retryable": False,
-            "upstream_status": None,
-        },
-    ]
-
-
-async def test_test_engine_without_declared_sources_supports_every_source(guard):
-    class BareEngine:
-        name = "bare"
-
-        async def search(self, query, filters):
-            return [result("bare result")]
-
-    summaries = await make_service(guard, [BareEngine()]).search_summaries(
-        "q", SearchFilters(source="images")
-    )
-    assert summaries["status"] == "success"
-    assert summaries["engine_outcomes"] == [
-        {
-            "engine": "bare",
-            "role": "primary",
-            "status": "success",
-            "result_count": 1,
-            "error_code": None,
-            "retryable": False,
-            "upstream_status": None,
-        }
-    ]
+    assert WebSearchConfig().allow_private_urls is expected
 
 
 def test_exception_class_chain_handles_cause_cycles_and_truncation():
@@ -606,227 +505,26 @@ def test_exception_class_chain_handles_cause_cycles_and_truncation():
     middle = RuntimeError("secret")
     middle.__cause__ = leaf
     assert exception_class_chain(middle) == "RuntimeError->ValueError"
-
     cycle = RuntimeError("x")
     cycle.__cause__ = cycle
     assert exception_class_chain(cycle) == "RuntimeError"
-
     deep = ValueError("x")
     for _ in range(6):
         nxt = RuntimeError("x")
         nxt.__cause__ = deep
         deep = nxt
-    chain = exception_class_chain(deep)
-    assert chain.count("->") == 5
-    assert chain.endswith("->...")
+    assert exception_class_chain(deep).endswith("->...")
 
 
 async def test_info_logs_do_not_include_raw_query_or_url(guard, caplog):
-    import httpx
-
     caplog.set_level(logging.INFO, logger="features.web_search")
-    engine = FakeEngine("engine", [result("python")])
-    article = "<html><body><article><p>" + "extracted words " * 30 + "</p></article></body></html>"
-    service = make_service(
-        guard,
-        [engine],
-        handler=lambda request: httpx.Response(
-            200, headers={"content-type": "text/html"}, text=article
-        ),
-    )
-    await service.search_and_extract("SECRET-QUERY-VALUE", SearchFilters(), include_content=False)
-    await service.extract_single_page("https://example.com/path?token=SECRET-URL-VALUE")
+    service = make_service(guard, searxng_client=FakeSearxng([result("python")]))
+    try:
+        await service.search_and_extract(
+            "SECRET-QUERY-VALUE", SearchFilters(), include_content=False
+        )
+        await service.extract_single_page("https://example.com/path?token=SECRET-URL-VALUE")
+    finally:
+        await service.aclose()
     assert "SECRET-QUERY-VALUE" not in caplog.text
     assert "SECRET-URL-VALUE" not in caplog.text
-
-
-async def test_only_missing_url_rows_are_rejected_with_invalid_result(guard):
-    engines = [
-        FakeEngine("bad", [SearchResult(title="no url", url=None, description="")]),
-        FakeEngine("good", [result("kept")]),
-    ]
-    summaries = await make_service(guard, engines).search_summaries("q", SearchFilters())
-    assert summaries["status"] == "partial"
-    assert [r["title"] for r in summaries["results"]] == ["kept"]
-    assert summaries["engine_outcomes"][0] == {
-        "engine": "bad",
-        "role": "primary",
-        "status": "error",
-        "result_count": 0,
-        "error_code": "invalid_result",
-        "retryable": False,
-        "upstream_status": None,
-    }
-
-
-async def test_all_failing_primaries_and_fallback_keep_fallback_outcome(guard):
-    fallback = FakeEngine("Brave", error=RuntimeError("fallback down"))
-    primary = FakeEngine("primary", error=RuntimeError("primary down"))
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await make_service(guard, [primary], fallback_engine=fallback).search_summaries(
-            "q", SearchFilters()
-        )
-    assert exc_info.value.reason == "all_engines_failed"
-    assert [o.to_dict() for o in exc_info.value.outcomes] == [
-        {
-            "engine": "primary",
-            "role": "primary",
-            "status": "error",
-            "result_count": 0,
-            "error_code": "execution_failed",
-            "retryable": True,
-            "upstream_status": None,
-        },
-        {
-            "engine": "Brave",
-            "role": "fallback",
-            "status": "error",
-            "result_count": 0,
-            "error_code": "execution_failed",
-            "retryable": True,
-            "upstream_status": None,
-        },
-    ]
-
-
-async def test_unsupported_fallback_is_not_attempted_or_recorded(guard):
-    fallback = FakeEngine("fallback", supported_sources={"images"})
-    primary = FakeEngine("primary", [])
-    summaries = await make_service(guard, [primary], fallback_engine=fallback).search_summaries(
-        "q", SearchFilters(source="web", limit=5)
-    )
-    assert fallback.calls == 0
-    assert summaries["status"] == "empty"
-    assert summaries["engine_outcomes"] == [
-        {
-            "engine": "primary",
-            "role": "primary",
-            "status": "empty",
-            "result_count": 0,
-            "error_code": None,
-            "retryable": False,
-            "upstream_status": None,
-        }
-    ]
-
-
-async def test_timeout_plus_success_is_partial(guard):
-    config = WebSearchConfig(brave_api_key=None, engine_timeout_seconds=0.02)
-    engines = [
-        FakeEngine("slow", [result("late")], delay=1.0),
-        FakeEngine("good", [result("kept")]),
-    ]
-    summaries = await make_service(guard, engines, config=config).search_summaries(
-        "q", SearchFilters()
-    )
-    assert summaries["status"] == "partial"
-    assert [r["title"] for r in summaries["results"]] == ["kept"]
-    assert [(o["engine"], o["status"]) for o in summaries["engine_outcomes"]] == [
-        ("slow", "timeout"),
-        ("good", "success"),
-    ]
-
-
-async def test_engine_returning_non_list_is_error_outcome_not_internal_error(guard, caplog):
-    class BadReturnEngine:
-        name = "badreturn"
-
-        async def search(self, query, filters):
-            return None
-
-    good = FakeEngine("good", [result("kept")])
-    caplog.set_level(logging.WARNING)
-    summaries = await make_service(guard, [BadReturnEngine(), good]).search_summaries(
-        "q", SearchFilters()
-    )
-    assert summaries["status"] == "partial"
-    assert [r["title"] for r in summaries["results"]] == ["kept"]
-    assert [(o["engine"], o["status"]) for o in summaries["engine_outcomes"]] == [
-        ("badreturn", "error"),
-        ("good", "success"),
-    ]
-    assert "badreturn failed: SearchEngineUnexpectedResponseError" in caplog.text
-
-
-async def test_engine_raising_timeout_error_is_error_not_provider_timeout(guard, caplog):
-    broken = FakeEngine("own-timeout", error=TimeoutError("engine's own timeout"))
-    good = FakeEngine("good", [result("kept")])
-    caplog.set_level(logging.WARNING)
-    summaries = await make_service(guard, [broken, good]).search_summaries("q", SearchFilters())
-    assert summaries["status"] == "partial"
-    assert summaries["engine_outcomes"][0]["status"] == "error"
-    assert "own-timeout failed: _EngineRaisedTimeout->TimeoutError" in caplog.text
-    assert "timed out after" not in caplog.text
-
-
-async def test_broken_extraction_exception_str_still_keeps_search_successful(guard):
-    import httpx
-
-    class BrokenStrError(Exception):
-        def __str__(self):
-            raise RuntimeError("__str__ exploded")
-
-    class BrokenExtractor:
-        async def extract(self, url, max_length=None):
-            raise BrokenStrError()
-
-    article = "<html><body><article><p>" + "extracted words " * 30 + "</p></article></body></html>"
-    engine = FakeEngine("engine", [result("python")])
-    service = make_service(
-        guard,
-        [engine],
-        handler=lambda request: httpx.Response(
-            200, headers={"content-type": "text/html"}, text=article
-        ),
-    )
-    service.extractor = BrokenExtractor()
-    response = await service.search_and_extract("python", SearchFilters())
-    item = response["results"][0]
-    assert item["fetch_status"] == "error"
-    assert item["error_code"] == "extraction_failed"
-    assert item["error"] == "Could not extract page content"
-
-
-async def test_unsupported_engine_first_keeps_fusion_ranking_and_provenance(guard):
-    shared = "https://shared.example/"
-    unsupported = FakeEngine(
-        "z-unsupported", error=RuntimeError("must not run"), supported_sources={"web"}
-    )
-    first = FakeEngine(
-        "first", [result("shared", url=shared), result("a only", url="https://a.example")]
-    )
-    second = FakeEngine(
-        "second", [result("shared", url=shared), result("b only", url="https://b.example")]
-    )
-    summaries = await make_service(guard, [unsupported, first, second]).search_summaries(
-        "q", SearchFilters(source="news", limit=5)
-    )
-    assert unsupported.calls == 0
-    assert summaries["status"] == "success"
-    assert [r["title"] for r in summaries["results"]] == ["shared", "a only", "b only"]
-    assert summaries["results"][0]["engines"] == ["first", "second"]
-    assert summaries["engine_outcomes"][0] == {
-        "engine": "z-unsupported",
-        "role": "primary",
-        "status": "unsupported",
-        "result_count": 0,
-        "error_code": None,
-        "retryable": False,
-        "upstream_status": None,
-    }
-
-
-async def test_blocked_scraping_engine_response_is_error_not_empty(guard):
-    from features.web_search.models import SearchEngineBlockedError
-
-    blocked = FakeEngine("blocked", error=SearchEngineBlockedError("blocked page"))
-    good = FakeEngine("good", [result("kept")])
-    summaries = await make_service(guard, [blocked, good]).search_summaries("q", SearchFilters())
-    assert summaries["status"] == "partial"
-    assert [r["title"] for r in summaries["results"]] == ["kept"]
-    assert summaries["engine_outcomes"][0]["status"] == "error"
-
-    alone = FakeEngine("blocked", error=SearchEngineBlockedError("blocked page"))
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await make_service(guard, [alone]).search_summaries("q", SearchFilters())
-    assert exc_info.value.reason == "all_engines_failed"

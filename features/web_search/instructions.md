@@ -1,8 +1,6 @@
-Get comprehensive web search results with full page content extraction.
+Get web search results from the configured SearXNG instance with full page content extraction.
 
-Use this when you need detailed content from web sources for comprehensive research and analysis. This searches the web and extracts the full content from each result page.
-
-Use this for comprehensive research or detailed information from web sources.
+Use this when you need detailed content from web sources for comprehensive research and analysis. Results keep SearXNG's ranked order; each result's `Engines:` line names the upstream providers that returned it.
 
 Args:
     query: Search query string (1-200 characters)
@@ -11,19 +9,18 @@ Args:
     max_content_length: Maximum characters per result content (default: server limit, 500,000)
     top_n: Alternative name for limit (for compatibility)
     recency_days: Days to look back for recent content (time filtering)
-    source: Content type filter ("news", "images", "videos", etc.)
-    language: Language filter (e.g., "en", "es", "fr", "de")
-    country: Geographic filter (e.g., "US", "GB", "FR", "DE")
+    source: Content type filter ("news", "images", "videos", "web")
+    language: Language preference (e.g., "en", "es", "fr", "de")
+    country: Geographic hint used with language as a locale (e.g., "US", "GB", "FR", "DE")
 
 Returns:
-    Formatted text containing search results with full extracted content. Results are merged
-    from several search engines queried in parallel and ranked by how highly and how often the
-    engines list them; each result has an "Engines:" line naming the engines that returned it.
-    Markdown appends a diagnostics footer (Status, Engine outcomes with error_code/upstream_status/
-    retryable, Fallback decision, Request ID). Structured output includes per-engine outcome
-    diagnostics, required `fallback` and `request_id`; publication dates are engine-sourced only
-    (null when unknown), content routes JSON pretty-text/raw text/XML/HTML by media type, and
-    blocked/challenge pages report fetch_status=error with error_code=blocked.
+    Formatted text containing search results with extracted content. SearXNG performs the
+    multi-provider search, ranking and deduplication; MixSearch preserves its order, validates
+    result URLs and extracts pages. Markdown appends a diagnostics footer (Status, Engine outcomes
+    with error_code/upstream_status/retryable, Fallback, Request ID). Structured output includes
+    per-outcome diagnostics, required `fallback` and `request_id`; publication dates come only from
+    SearXNG results (null when unknown), extraction routes JSON pretty-text/raw text/XML/HTML by
+    media type, and blocked/challenge pages report fetch_status=error with error_code=blocked.
 
 ## Parameter Usage Guidelines
 
@@ -37,57 +34,43 @@ Returns:
 
 ### include_content (optional, default true)
 - Set to `true` for full content extraction (default)
-- Set to `false` to get only titles, URLs, and descriptions
+- Set to `false` to return titles, URLs and descriptions only
 
 ### max_content_length (optional, default: server limit)
-- Limits characters per result to manage response size; truncated content ends with a `[Content truncated ...]` note
-- Common values: `10000` (focused content), `50000` (detailed research), `null` (server limit, 500,000 by default)
+- Limits characters per result; truncated content ends with a `[Content truncated ...]` note
+- Common values: `10000`, `50000`, or `null` (server limit, 500,000 by default)
 
 ### top_n (optional, compatibility parameter)
-- Alternative name for `limit` parameter
-- Range: 1-10 results
+- Alternative name for `limit` parameter (1-10)
 
 ### recency_days (optional, time filtering)
-- Filters results to recent content only
-- Common values: `1` (past day), `7` (past week), `30` (past month), `365` (past year)
-- Use `-1` or `null` for no time filter
+- Maps to SearXNG time ranges: `1` day, `2-7` week, `8-30` month, `31-365` year
+- Other values (or `-1`/`null`) apply no time filter
+- Upstream engines vary in whether they honor time filters
 
 ### source (optional, content type filtering)
-- Filters by content type
-- Supported values:
-  - `"news"`: News articles and current events
-  - `"images"`: Image search results
-  - `"videos"`: Video content
-  - `"web"` or null: Regular web search (default)
-- Fewer engines answer news, images and videos than web searches, so those may return fewer results
+- Maps to SearXNG categories: `"web"`/null -> general (default), `"news"`, `"images"`, `"videos"`
+- Category coverage depends on the engines enabled in SearXNG
 
 ### language (optional, language preference)
-- Preferred result language, as a language code like `"en"`, `"es"`, `"fr"`, `"de"`, `"zh"`
-- Applied directly by the Brave Search API when the server has a key; for the other engines it refines the `country` region (e.g. `country: "CA"` + `language: "fr"`) and has no effect on its own
+- Preferred language code such as `"en"`, `"es"`, `"fr"`, `"de"`
+- Sent to SearXNG as a language locale; when `country` is also given it sets the locale region (e.g. `language: "fr"` + `country: "CA"` -> `fr-CA`)
 
-### country (optional, geographic filtering)
-- Prefers results for a country/region
-- Supported values: Country codes like `"US"`, `"GB"`, `"FR"`, `"DE"`, `"CA"`
-- Some search backends treat it as a hint rather than a strict filter
+### country (optional, geographic hint)
+- Country code such as `"US"`, `"GB"`, `"FR"`, `"DE"`; combined with language into a locale
+- SearXNG has no separate country parameter and engines treat locale as a hint, not a strict filter
 
 ## Usage Examples
 
-### Basic search with default settings:
+### Basic search:
 ```json
 {
-  "query": "sustainable energy solutions 2024"
+  "query": "sustainable energy solutions",
+  "limit": 5
 }
 ```
 
-### Quick overview (smaller limit):
-```json
-{
-  "query": "latest AI developments",
-  "limit": 3
-}
-```
-
-### Recent news search with time filtering:
+### Recent news search:
 ```json
 {
   "query": "AI technology breakthroughs",
@@ -107,7 +90,7 @@ Returns:
 }
 ```
 
-### Comprehensive research with all parameters:
+### Comprehensive research:
 ```json
 {
   "query": "machine learning frameworks comparison",
@@ -116,16 +99,6 @@ Returns:
   "max_content_length": 25000,
   "recency_days": 30,
   "language": "en"
-}
-```
-
-### Content type specific search:
-```json
-{
-  "query": "python tutorial",
-  "source": "videos",
-  "limit": 5,
-  "include_content": false
 }
 ```
 
@@ -140,9 +113,7 @@ Returns:
 
 ## When to Use This
 - Use when you need detailed content from multiple sources
-- Use for comprehensive research on complex topics
-- Use when analyzing and comparing information across sources
-- Use for gathering supporting evidence or documentation
+- Use for comprehensive research, analysis or gathering supporting evidence
 - Use when you need the full context from web pages
 
 ## Related Functionality

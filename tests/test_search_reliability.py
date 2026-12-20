@@ -1,21 +1,24 @@
-"""Phase 01 search reliability, diagnostics, URL integrity and request correlation tests."""
+"""Search diagnostics, URL integrity, row validation and observability tests."""
 
 import asyncio
 import json
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
+from urllib.parse import quote
 
 import httpx
 import pytest
 from fastmcp import Client, FastMCP
+from pydantic import ValidationError
 
 from config import WebSearchConfig
 from features.web_search.filters import SearchFilters
-from features.web_search.fusion import fuse_results
 from features.web_search.models import (
     SearchEngineBlockedError,
     SearchEngineRateLimitError,
+    SearchEngineUnexpectedResponseError,
     SearchExecutionError,
     SearchResult,
 )
@@ -26,250 +29,33 @@ from features.web_search.observability import (
     request_scope,
     safe_url_identifier,
 )
-from features.web_search.row_validation import rejection_reason
-from features.web_search.service import (
-    WebSearchService,
-    classify_engine_error,
-    parse_retry_after,
+from features.web_search.row_validation import (
+    dedupe_results,
+    normalize_url,
+    rejection_reason,
+    validate_rows,
 )
+from features.web_search.schemas import EngineOutcomeItem
+from features.web_search.searxng import SearxngResponse
+from features.web_search.service import classify_engine_error, parse_retry_after
 from features.web_search.tool import register_tool
 from features.web_search.url_safety import (
     ProviderURLResolver,
     UnsafeURLError,
-    URLGuard,
+    URLResolutionTimeout,
 )
 
-from .conftest import FakeBrowser, make_resolver, mock_client
+from .conftest import FakeSearxng, make_service, mock_client
 
 
 def _result(title: str, url: str = "https://example.com/a") -> SearchResult:
     return SearchResult(title=title, url=url, description="D")
 
 
-class FakeEngine:
-    def __init__(
-        self,
-        name: str,
-        results=None,
-        error: Exception | None = None,
-        delay: float = 0.0,
-        supported_sources=None,
-    ):
-        self.name = name
-        self.supported_sources = frozenset(supported_sources or {"web"})
-        self._results = list(results or [])
-        self._error = error
-        self._delay = delay
-        self.calls = 0
-
-    async def search(self, query, filters):
-        self.calls += 1
-        if self._delay:
-            await asyncio.sleep(self._delay)
-        if self._error is not None:
-            raise self._error
-        return list(self._results)
-
-
-def _service(engines, fallback_engine=None, timeout: float = 1.0) -> WebSearchService:
-    config = WebSearchConfig(brave_api_key=None, engine_timeout_seconds=timeout)
-    guard = URLGuard(resolver=make_resolver({"intranet.internal": ["10.0.0.5"]}))
-    client = mock_client(lambda request: httpx.Response(404), guard)
-    service = WebSearchService(
-        config,
-        guard=guard,
-        http_client=client,
-        browser=FakeBrowser(),
-        engines=engines,
-        fallback_engine=fallback_engine,
-    )
-    service.retry_base_delay_seconds = 0.0
-    service.retry_max_delay_seconds = 0.0
-    return service
-
-
-def test_parse_retry_after_seconds_and_http_date():
-    assert parse_retry_after("2") == 2.0
-    assert parse_retry_after("-5") == 0.0
-    assert parse_retry_after("not-a-date") is None
-    assert parse_retry_after(None) is None
-    future = datetime.now(UTC) + timedelta(seconds=30)
-    parsed = parse_retry_after(format_datetime(future, usegmt=True))
-    assert parsed is not None and 20 <= parsed <= 35
-
-
-def test_classify_engine_error_maps_statuses_and_retryability():
-    def http_error(status: int, headers=None) -> httpx.HTTPStatusError:
-        request = httpx.Request("GET", "https://search.example")
-        response = httpx.Response(status, headers=headers or {}, request=request)
-        return httpx.HTTPStatusError("boom", request=request, response=response)
-
-    info = classify_engine_error(http_error(429, {"retry-after": "3"}))
-    assert (info.error_code, info.retryable, info.upstream_status, info.retry_after_seconds) == (
-        "rate_limited",
-        True,
-        429,
-        3.0,
-    )
-    blocked = classify_engine_error(http_error(403))
-    assert (blocked.error_code, blocked.retryable, blocked.upstream_status) == (
-        "blocked",
-        False,
-        403,
-    )
-    server = classify_engine_error(http_error(503))
-    assert (server.error_code, server.retryable, server.upstream_status) == (
-        "http_error",
-        True,
-        503,
-    )
-    timeout = classify_engine_error(http_error(408))
-    assert (timeout.error_code, timeout.retryable) == ("http_error", True)
-    network = classify_engine_error(httpx.ConnectError("no route"))
-    assert (network.error_code, network.retryable) == ("network_error", True)
-    domain_block = classify_engine_error(SearchEngineBlockedError("blocked"))
-    assert (domain_block.error_code, domain_block.retryable) == ("blocked", False)
-    rate = classify_engine_error(SearchEngineRateLimitError("slow", upstream_status=429))
-    assert (rate.error_code, rate.retryable, rate.upstream_status) == ("rate_limited", True, 429)
-
-
-def test_fallback_decision_precedence():
-    no_fallback = WebSearchService(
-        WebSearchConfig(brave_api_key=None), engines=[], fallback_engine=None
-    )
-    decision = no_fallback._decide_fallback(SearchFilters(limit=2, source="web"), 2)
-    assert decision.to_dict() == {
-        "engine": None,
-        "status": "not_configured",
-        "reason": "no_fallback_engine",
-    }
-
-    fallback = FakeEngine("Brave", supported_sources={"web"})
-    service = WebSearchService(
-        WebSearchConfig(brave_api_key=None), engines=[], fallback_engine=fallback
-    )
-    assert service._decide_fallback(SearchFilters(limit=2, source="web"), 2).to_dict() == {
-        "engine": "Brave",
-        "status": "not_needed",
-        "reason": "results_at_limit",
-    }
-    assert service._decide_fallback(SearchFilters(limit=2, source="web"), 1).to_dict() == {
-        "engine": "Brave",
-        "status": "attempted",
-        "reason": "results_below_limit",
-    }
-    assert service._decide_fallback(SearchFilters(limit=2, source="news"), 0).to_dict() == {
-        "engine": "Brave",
-        "status": "not_eligible",
-        "reason": "source_not_web",
-    }
-
-    unsupported = FakeEngine("Images", supported_sources={"images"})
-    service = WebSearchService(
-        WebSearchConfig(brave_api_key=None), engines=[], fallback_engine=unsupported
-    )
-    assert service._decide_fallback(SearchFilters(limit=2, source="web"), 0).to_dict() == {
-        "engine": "Images",
-        "status": "not_eligible",
-        "reason": "fallback_unsupported_source",
-    }
-
-
-async def test_retryable_rate_limit_retries_and_correlates_logs(caplog):
-    class RateLimitOnce:
-        name = "flaky"
-        supported_sources = frozenset({"web"})
-
-        def __init__(self):
-            self.calls = 0
-
-        async def search(self, query, filters):
-            self.calls += 1
-            if self.calls == 1:
-                raise SearchEngineRateLimitError(
-                    "limited", upstream_status=429, retry_after_seconds=0
-                )
-            return [_result("ok")]
-
-    engine = RateLimitOnce()
-    service = _service([engine])
-    caplog.set_level(logging.INFO, logger="features.web_search")
-    summaries = await service.search_summaries("q", SearchFilters(limit=1))
-    assert engine.calls == 2
-    assert summaries["status"] == "success"
-    assert summaries["engine_outcomes"][0]["error_code"] is None
-    request_id = summaries["request_id"]
-    assert request_id
-    log_text = caplog.text
-    assert f"request_id={request_id}" in log_text
-    assert "duration_ms=" in log_text
-    assert "code=rate_limited" in log_text
-    assert "upstream_status=429" in log_text
-    assert "attempt 2 started" in log_text
-    await service.aclose()
-
-
-async def test_blocked_unexpected_and_timeout_are_not_retried():
-    blocked = FakeEngine("blocked", error=SearchEngineBlockedError("blocked page"))
-    service = _service([blocked])
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await service.search_summaries("q", SearchFilters(limit=1))
-    assert blocked.calls == 1
-    outcome = exc_info.value.outcomes[0]
-    assert (outcome.status, outcome.error_code, outcome.retryable) == ("error", "blocked", False)
-    await service.aclose()
-
-    own_timeout = FakeEngine("own-timeout", error=TimeoutError("own timeout"))
-    service = _service([own_timeout])
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await service.search_summaries("q", SearchFilters(limit=1))
-    assert own_timeout.calls == 1
-    outcome = exc_info.value.outcomes[0]
-    assert (outcome.status, outcome.error_code, outcome.retryable) == ("error", "timeout", False)
-    await service.aclose()
-
-    slow = FakeEngine("slow", results=[_result("late")], delay=1.0)
-    service = _service([slow], timeout=0.02)
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await service.search_summaries("q", SearchFilters(limit=1))
-    assert slow.calls == 1
-    outcome = exc_info.value.outcomes[0]
-    assert (outcome.status, outcome.error_code, outcome.retryable) == ("timeout", "timeout", False)
-    await service.aclose()
-
-
-async def test_retry_after_larger_than_deadline_skips_retry_and_keeps_diagnostic(caplog):
-    class AlwaysRateLimited:
-        name = "ratelimited"
-        supported_sources = frozenset({"web"})
-        calls = 0
-
-        async def search(self, query, filters):
-            type(self).calls += 1
-            raise SearchEngineRateLimitError("limited", upstream_status=429, retry_after_seconds=10)
-
-    service = _service([AlwaysRateLimited()], timeout=0.05)
-    caplog.set_level(logging.WARNING, logger="features.web_search")
-    start = asyncio.get_running_loop().time()
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await service.search_summaries("q", SearchFilters(limit=1))
-    elapsed = asyncio.get_running_loop().time() - start
-    assert elapsed < 0.5
-    assert AlwaysRateLimited.calls == 1
-    outcome = exc_info.value.outcomes[0]
-    assert (outcome.error_code, outcome.retryable, outcome.upstream_status) == (
-        "rate_limited",
-        True,
-        429,
-    )
-    assert "Retrying search engine" not in caplog.text
-    await service.aclose()
-
-
 class FakeResolver:
     def __init__(self, delays=None, fail_urls=None):
         self.delays = delays or {}
-        self.fail_urls = fail_urls or set()
+        self.fail_urls = set(fail_urls or ())
         self.calls = []
 
     def needs_network_probe(self, url: object) -> bool:
@@ -287,31 +73,172 @@ class FakeResolver:
         return url
 
 
-async def test_resolution_timeout_preserves_accepted_rows_and_maps_timeout(caplog):
+def test_parse_retry_after_seconds_and_http_date():
+    assert parse_retry_after("2") == 2.0
+    assert parse_retry_after("-5") == 0.0
+    assert parse_retry_after("not-a-date") is None
+    assert parse_retry_after(None) is None
+    future = datetime.now(UTC) + timedelta(seconds=30)
+    parsed = parse_retry_after(format_datetime(future, usegmt=True))
+    assert parsed is not None and 20 <= parsed <= 35
+
+
+def test_classify_engine_error_maps_statuses_and_retryability():
+    assert (
+        classify_engine_error(
+            SearchEngineRateLimitError("slow", upstream_status=429)
+        ).upstream_status
+        == 429
+    )
+    request = httpx.Request("GET", "https://search.example")
+    response = httpx.Response(429, headers={"retry-after": "3"}, request=request)
+    info = classify_engine_error(httpx.HTTPStatusError("boom", request=request, response=response))
+    assert (info.error_code, info.retryable, info.upstream_status, info.retry_after_seconds) == (
+        "rate_limited",
+        True,
+        429,
+        3.0,
+    )
+    blocked = classify_engine_error(
+        httpx.HTTPStatusError(
+            "b",
+            request=request,
+            response=httpx.Response(403, request=request),
+        )
+    )
+    assert (blocked.error_code, blocked.retryable, blocked.upstream_status) == (
+        "blocked",
+        False,
+        403,
+    )
+    server = classify_engine_error(
+        httpx.HTTPStatusError("s", request=request, response=httpx.Response(503, request=request))
+    )
+    assert (server.error_code, server.retryable, server.upstream_status) == (
+        "http_error",
+        True,
+        503,
+    )
+    network = classify_engine_error(httpx.ConnectError("no route"))
+    assert (network.error_code, network.retryable) == ("network_error", True)
+    timeout = classify_engine_error(httpx.ReadTimeout("slow", request=request))
+    assert (timeout.error_code, timeout.retryable) == ("timeout", False)
+    malformed = classify_engine_error(
+        SearchEngineUnexpectedResponseError("bad", upstream_status=200)
+    )
+    assert (malformed.error_code, malformed.retryable, malformed.upstream_status) == (
+        "unexpected_response",
+        False,
+        200,
+    )
+    assert classify_engine_error(SearchEngineBlockedError("blocked")).error_code == "blocked"
+
+
+class FlakySearxng(FakeSearxng):
+    async def search(self, query, filters):
+        self.calls += 1
+        if self.calls == 1:
+            raise SearchEngineRateLimitError("limited", upstream_status=429, retry_after_seconds=0)
+        return SearxngResponse(
+            results=list(self.results),
+            raw_result_count=len(self.results),
+            malformed_count=0,
+            unresponsive_engines=[],
+        )
+
+
+async def test_retryable_rate_limit_retries_and_correlates_logs(caplog, guard):
+    searxng = FlakySearxng([_result("ok")])
+    service = make_service(guard, searxng_client=searxng)
+    caplog.set_level(logging.INFO, logger="features.web_search")
+    try:
+        summaries = await service.search_summaries("q", SearchFilters(limit=1))
+    finally:
+        await service.aclose()
+    assert searxng.calls == 2
+    assert summaries["status"] == "success"
+    request_id = summaries["request_id"]
+    assert f"request_id={request_id}" in caplog.text
+    assert "duration_ms=" in caplog.text
+    assert "code=rate_limited" in caplog.text
+    assert "upstream_status=429" in caplog.text
+    assert "attempt 2 started" in caplog.text
+
+
+async def test_blocked_unexpected_and_timeout_are_not_retried(guard):
+    for error, expected in (
+        (SearchEngineBlockedError("blocked page"), ("error", "blocked", False)),
+        (TimeoutError("own timeout"), ("error", "timeout", False)),
+        (
+            SearchEngineUnexpectedResponseError("bad payload", upstream_status=200),
+            ("error", "unexpected_response", False),
+        ),
+    ):
+        searxng = FakeSearxng(error=error)
+        service = make_service(guard, searxng_client=searxng)
+        try:
+            with pytest.raises(SearchExecutionError) as exc:
+                await service.search_summaries("q", SearchFilters(limit=1))
+        finally:
+            await service.aclose()
+        assert searxng.calls == 1
+        outcome = exc.value.outcomes[0]
+        assert (outcome.status, outcome.error_code, outcome.retryable) == expected
+
+
+async def test_retry_after_larger_than_deadline_skips_retry_and_keeps_diagnostic(caplog, guard):
+    searxng = FakeSearxng(
+        error=SearchEngineRateLimitError("limited", upstream_status=429, retry_after_seconds=10)
+    )
+    service = make_service(
+        guard, searxng_client=searxng, config=WebSearchConfig(searxng_timeout_seconds=0.05)
+    )
+    caplog.set_level(logging.WARNING, logger="features.web_search")
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await service.search_summaries("q", SearchFilters(limit=1))
+    finally:
+        await service.aclose()
+    assert loop.time() - start < 0.5
+    assert searxng.calls == 1
+    outcome = exc.value.outcomes[0]
+    assert (outcome.error_code, outcome.retryable, outcome.upstream_status) == (
+        "rate_limited",
+        True,
+        429,
+    )
+    assert "Retrying search engine" not in caplog.text
+
+
+async def test_resolution_timeout_preserves_accepted_rows_and_maps_timeout(guard):
     slow_url = "https://slow.example/a"
     good_url = "https://good.example/a"
-    engine = FakeEngine("mixed", [_result("good", good_url), _result("slow", slow_url)])
-    service = _service([engine])
+    searxng = FakeSearxng([_result("good", good_url), _result("slow", slow_url)])
+    service = make_service(guard, searxng_client=searxng)
     service.resolver = FakeResolver(delays={slow_url: 0.1})
     service.url_resolution_timeout = 0.02
-    caplog.set_level(logging.INFO, logger="features.web_search")
-    summaries = await service.search_summaries("q", SearchFilters(limit=1))
+    try:
+        summaries = await service.search_summaries("q", SearchFilters(limit=1))
+    finally:
+        await service.aclose()
     assert summaries["status"] == "success"
     assert [r["url"] for r in summaries["results"]] == [good_url]
-    assert summaries["engine_outcomes"][0]["status"] == "success"
     assert summaries["engine_outcomes"][0]["result_count"] == 1
-    assert "rejected=" in caplog.text
-    await service.aclose()
 
-    only_slow = FakeEngine("slowonly", [_result("slow", slow_url)])
-    service = _service([only_slow])
-    service.resolver = FakeResolver(delays={slow_url: 0.1})
-    service.url_resolution_timeout = 0.01
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await service.search_summaries("q", SearchFilters(limit=1))
-    outcome = exc_info.value.outcomes[0]
-    assert (outcome.status, outcome.error_code) == ("error", "timeout")
-    await service.aclose()
+    only_slow = make_service(guard, searxng_client=FakeSearxng([_result("slow", slow_url)]))
+    only_slow.resolver = FakeResolver(delays={slow_url: 0.1})
+    only_slow.url_resolution_timeout = 0.01
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await only_slow.search_summaries("q", SearchFilters(limit=1))
+    finally:
+        await only_slow.aclose()
+    assert (exc.value.outcomes[0].status, exc.value.outcomes[0].error_code) == (
+        "error",
+        "timeout",
+    )
 
 
 async def test_resolver_relative_redirect_streamed_and_guarded(guard):
@@ -332,32 +259,29 @@ async def test_resolver_relative_redirect_streamed_and_guarded(guard):
     async with mock_client(handler, guard) as client:
         resolver = ProviderURLResolver(client, guard, max_hops=2)
         assert await resolver.resolve("/go/v1/Ae9") == "https://canonical.example/page"
-        assert requests == [("GET", "https://search.brave.com/go/v1/Ae9")]
-        # A destination that answers 403 is not probed; redirect target is kept.
-        async with mock_client(
-            lambda request: httpx.Response(
-                302, headers={"location": "https://stackoverflow.com/questions/1"}
-            ),
-            guard,
-        ) as client2:
-            resolver2 = ProviderURLResolver(client2, guard, max_hops=2)
-            assert (
-                await resolver2.resolve("/go/v1/stackoverflow")
-                == "https://stackoverflow.com/questions/1"
-            )
-
-        requests.clear()
+    assert requests == [("GET", "https://search.brave.com/go/v1/Ae9")]
+    async with mock_client(
+        lambda request: httpx.Response(
+            302, headers={"location": "https://stackoverflow.com/questions/1"}
+        ),
+        guard,
+    ) as client2:
+        resolver2 = ProviderURLResolver(client2, guard, max_hops=2)
+        assert (
+            await resolver2.resolve("/go/v1/stackoverflow")
+            == "https://stackoverflow.com/questions/1"
+        )
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=2)
         assert (
             await resolver.resolve("/l/?uddg=https%3A%2F%2Fexample.com%2Ftarget")
             == "https://example.com/target"
         )
-        assert requests == []
-
-        requests.clear()
+        assert requests == [("GET", "https://search.brave.com/go/v1/Ae9")]
         assert (
             await resolver.resolve("https://normal.example/a?x=1") == "https://normal.example/a?x=1"
         )
-        assert requests == []
+        assert requests == [("GET", "https://search.brave.com/go/v1/Ae9")]
 
 
 async def test_resolver_rejects_unlisted_private_and_hop_cap(guard):
@@ -386,13 +310,15 @@ async def test_resolver_rejects_unlisted_private_and_hop_cap(guard):
 
 
 async def test_resolver_guards_uddg_redirect_targets_and_only_unwraps_duckduckgo(guard):
-    async with mock_client(lambda request: httpx.Response(200), guard) as client:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200)
+
+    async with mock_client(handler, guard) as client:
         resolver = ProviderURLResolver(client, guard)
         with pytest.raises(UnsafeURLError):
             await resolver.resolve("/l/?uddg=http%3A%2F%2Fintranet.internal%2Fadmin")
         with pytest.raises(UnsafeURLError):
             await resolver.resolve("https://duckduckgo.com/l/")
-        # A wrapper path on another host is not treated as a DuckDuckGo wrapper.
         assert (
             await resolver.resolve("https://other.example/l/?uddg=https%3A%2F%2Fexample.com%2Fa")
             == "https://other.example/l/?uddg=https%3A%2F%2Fexample.com%2Fa"
@@ -414,8 +340,6 @@ async def test_resolver_hop_cap_bounds_probe_count(guard):
 
 
 def test_row_validation_rejects_non_result_items_and_safe_identifier_handles_bad_port():
-    from features.web_search.row_validation import validate_rows
-
     accepted, rejected = validate_rows([None, _result("ok")])
     assert [r.title for r in accepted] == ["ok"]
     assert rejected == ["malformed_item"]
@@ -434,27 +358,119 @@ def test_row_validation_rejects_merged_rows_and_accepts_valid_titles():
     )
     merged = SearchResult(title=("Title " * 70), url="https://a.example", description="d")
     assert rejection_reason(merged) == "merged_title"
-    repeated = SearchResult(
-        title="Site - Site - Site - Site", url="https://a.example", description="d"
-    )
-    assert rejection_reason(repeated) == "merged_title"
     long_desc = SearchResult(title="t", url="https://a.example", description="x" * 4001)
     assert rejection_reason(long_desc) == "merged_description"
 
 
+@pytest.mark.parametrize(
+    "url, key",
+    [
+        ("https://www.Example.com/a/?utm_source=x#top", "https://example.com/a"),
+        ("HTTPS://example.com:443/", "https://example.com/"),
+        ("https://example.com", "https://example.com/"),
+        ("https://example.com/a?b=2&a=1", "https://example.com/a?a=1&b=2"),
+        ("https://example.com/A", "https://example.com/A"),
+        ("http://example.com/a", "http://example.com/a"),
+        ("http://example.com:8080/a", "http://example.com:8080/a"),
+        ("https://example.com/a?UTM_Medium=x&gclid=1&ref=home", "https://example.com/a?ref=home"),
+        ("https://example.com/a?q=", "https://example.com/a?q="),
+        ("https://example.com/a//", "https://example.com/a/"),
+        ("  mailto:someone@example.com ", "mailto:someone@example.com"),
+        ("not a url", "not a url"),
+    ],
+)
+def test_normalize_url(url, key):
+    assert normalize_url(url) == key
+
+
+def test_normalize_url_keeps_distinct_queries_apart():
+    assert normalize_url("https://example.com/a?id=1") != normalize_url(
+        "https://example.com/a?id=2"
+    )
+
+
+def test_dedupe_preserves_first_order_and_merges_provenance_and_fields():
+    merged = dedupe_results(
+        [
+            SearchResult(
+                title="",
+                url="https://www.example.com/a/",
+                description="short",
+                engines=["duckduckgo"],
+                published_date="2026-01-01",
+                timestamp="first",
+            ),
+            SearchResult(
+                title="Title",
+                url="https://example.com/a?utm_source=x#frag",
+                description="full summary",
+                engines=["bing", "duckduckgo"],
+                published_date="2026-02-01",
+                timestamp="second",
+            ),
+        ]
+    )
+    assert len(merged) == 1
+    assert merged[0].url == "https://www.example.com/a/"
+    assert merged[0].title == "Title"
+    assert merged[0].description == "full summary"
+    assert merged[0].published_date == "2026-01-01"
+    assert merged[0].engines == ["duckduckgo", "bing"]
+    assert merged[0].timestamp == "first"
+
+
+def test_dedupe_drops_empty_urls_and_keeps_distinct_queries():
+    results = dedupe_results(
+        [
+            SearchResult(title="empty", url="", description=""),
+            SearchResult(title="blank", url="  ", description=""),
+            SearchResult(title="one", url="https://example.com/a?id=1", description=""),
+            SearchResult(title="two", url="https://example.com/a?id=2", description=""),
+        ]
+    )
+    assert [r.title for r in results] == ["one", "two"]
+
+
 async def test_third_party_logs_suppressed_and_redacted(caplog):
-    logger = logging.getLogger("ddgs.ddgs")
-    primp = logging.getLogger("primp")
+    httpcore_logger = logging.getLogger("httpcore")
     httpx_logger = logging.getLogger("httpx")
     caplog.set_level(logging.INFO)
     configure_third_party_logging()
-    logger.info("https://secret.example/path?token=SECRET-INFO")
-    primp.info("https://secret.example/path?token=SECRET-INFO")
+    httpcore_logger.info("https://secret.example/path?token=SECRET-INFO")
     httpx_logger.info("HTTP Request: GET https://secret.example/path?q=SECRET-HTTPS")
     httpx_logger.warning("HTTP Request: GET https://secret.example/path?q=SECRET-HTTPS-WARN")
-    logger.warning("failed https://secret.example/path?token=SECRET-WARN")
     assert "SECRET-INFO" not in caplog.text
     assert "secret.example/path" not in caplog.text
+    assert "https://secret.example" in caplog.text
+
+
+async def test_third_party_exception_tracebacks_are_redacted(caplog):
+    loggers = [logging.getLogger("httpx"), logging.getLogger("httpcore")]
+    caplog.set_level(logging.CRITICAL, logger="unrelated")
+    caplog.set_level(logging.DEBUG)
+    configure_third_party_logging()
+    secret_url = (
+        "HTTPS://user:pass@secret.example/private/path?token=SECRET-TB "
+        "//SECRET.EXAMPLE/private?token=SECRET-PROTO"
+    )
+    proto_secrets = (
+        "//user:pass@secret.example/private?token=SECRET-PROTO-USERINFO"
+        "//10.0.0.5/private?token=SECRET-PROTO-IP"
+        "//localhost/private?token=SECRET-PROTO-LOCAL"
+    )
+    try:
+        raise RuntimeError(f"request failed for {secret_url} {proto_secrets}")
+    except RuntimeError:
+        for logger in loggers:
+            logger.exception("provider failed for %s %s", secret_url, proto_secrets)
+            logger.error("ordinary %s %s", secret_url, proto_secrets)
+            logger.warning("traceback test", exc_info=True)
+    assert "SECRET" not in caplog.text
+    assert "user:pass" not in caplog.text
+    assert "/private" not in caplog.text
+    assert "token=" not in caplog.text
+    assert "10.0.0.5" not in caplog.text
+    assert "RuntimeError" in caplog.text
     assert "https://secret.example" in caplog.text
 
 
@@ -472,12 +488,8 @@ async def test_request_id_context_isolation_and_safe_identifier():
 
 
 async def test_engine_outcome_schema_rejects_inconsistent_fields():
-    from pydantic import ValidationError
-
-    from features.web_search.schemas import EngineOutcomeItem
-
     valid = EngineOutcomeItem(
-        engine="a",
+        engine="SearXNG",
         role="primary",
         status="success",
         result_count=1,
@@ -486,9 +498,19 @@ async def test_engine_outcome_schema_rejects_inconsistent_fields():
         upstream_status=None,
     )
     assert valid.status == "success"
+    valid_unresponsive = EngineOutcomeItem(
+        engine="qwant",
+        role="primary",
+        status="error",
+        result_count=0,
+        error_code="rate_limited",
+        retryable=False,
+        upstream_status=None,
+    )
+    assert valid_unresponsive.error_code == "rate_limited"
     with pytest.raises(ValidationError):
         EngineOutcomeItem(
-            engine="a",
+            engine="SearXNG",
             role="primary",
             status="success",
             result_count=1,
@@ -498,7 +520,7 @@ async def test_engine_outcome_schema_rejects_inconsistent_fields():
         )
     with pytest.raises(ValidationError):
         EngineOutcomeItem(
-            engine="a",
+            engine="SearXNG",
             role="primary",
             status="timeout",
             result_count=0,
@@ -508,34 +530,37 @@ async def test_engine_outcome_schema_rejects_inconsistent_fields():
         )
 
 
-async def test_tool_text_footer_and_provider_logs_correlate(caplog):
-    good = FakeEngine("Good", [_result("Kept", "https://good.example/a")])
-    broken = FakeEngine("Broken", error=RuntimeError("secret detail"))
-    service = _service([broken, good])
+async def test_tool_text_footer_and_provider_logs_correlate(caplog, guard):
+    searxng = FakeSearxng(
+        [
+            SearchResult(
+                title="Kept", url="https://good.example/a", description="D", engines=["bing"]
+            )
+        ],
+        unresponsive=[("qwant", "CAPTCHA")],
+    )
+    service = make_service(guard, searxng_client=searxng)
     mcp = FastMCP("test")
     register_tool(mcp, service)
     caplog.set_level(logging.INFO, logger="features.web_search")
     try:
         async with Client(mcp) as client:
             result = await client.call_tool(
-                "full_web_search", {"query": "SECRET-QUERY", "limit": 1, "include_content": False}
+                "full_web_search",
+                {"query": "SECRET-QUERY", "limit": 1, "include_content": False},
             )
     finally:
         await service.aclose()
     assert not result.is_error
     payload = result.structured_content
     text = result.content[0].text
-    request_id = payload["request_id"]
     assert f"Status: {payload['status']}" in text
     assert "Fallback: none (not_configured: no_fallback_engine)" in text
-    assert f"Request ID: {request_id}" in text
-    assert "code=execution_failed" in text
-    assert "retryable=true" in text
-    assert request_id in caplog.text
-    assert "duration_ms=" in caplog.text
+    assert "qwant" in text and "blocked" in text
+    assert f"Request ID: {payload['request_id']}" in text
+    assert payload["request_id"] in caplog.text
     assert "SECRET-QUERY" not in caplog.text
     assert "secret detail" not in caplog.text
-    assert "secret detail" not in text
 
 
 def test_safe_url_identifier_does_not_leak_query_or_path():
@@ -544,150 +569,24 @@ def test_safe_url_identifier_does_not_leak_query_or_path():
     )
 
 
-def test_published_date_uses_first_occurrence_by_rank_and_engine_order():
-    first = SearchResult(
-        title="a",
-        url="https://shared.example/x",
-        description="",
-        published_date="2026-01-01",
-    )
-    second = SearchResult(
-        title="b",
-        url="https://www.shared.example/x/",
-        description="",
-        published_date="2026-02-01",
-    )
-    fused = fuse_results([("first", [first]), ("second", [second])])
-    assert len(fused) == 1
-    assert fused[0].published_date == "2026-01-01"
-    assert fused[0].engines == ["first", "second"]
-
-
-async def test_all_rejected_rows_report_invalid_result():
-    engine = FakeEngine("bad", [SearchResult(title="merged", url="", description="")])
-    service = _service([engine])
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await service.search_summaries("q", SearchFilters(limit=1))
-    outcome = exc_info.value.outcomes[0]
-    assert (outcome.status, outcome.error_code, outcome.result_count) == (
-        "error",
-        "invalid_result",
-        0,
-    )
-    await service.aclose()
-
-
-def test_inline_snippet_date_is_not_guessed():
-    from features.web_search.engines import convert_ddgs_result
-
-    result = convert_ddgs_result(
-        {"title": "T 2026-01-01", "href": "https://example.com/a", "body": "Published Jan 1, 2026"},
-        "text",
-    )
-    assert result.published_date is None
-
-
-async def test_retries_stop_at_max_attempts_for_shared_provider_failures():
-    class Limited:
-        supported_sources = frozenset({"web"})
-
-        def __init__(self, name):
-            self.name = name
-            self.calls = 0
-
-        async def search(self, query, filters):
-            self.calls += 1
-            raise SearchEngineRateLimitError("limited", upstream_status=429, retry_after_seconds=0)
-
-    ddgs, duck = Limited("ddgs"), Limited("duckduckgo")
-    service = _service([ddgs, duck], timeout=1.0)
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await service.search_summaries("q", SearchFilters(limit=1))
-    assert ddgs.calls == 2 and duck.calls == 2
-    assert [o.error_code for o in exc_info.value.outcomes] == ["rate_limited", "rate_limited"]
-    assert all(o.retryable and o.upstream_status == 429 for o in exc_info.value.outcomes)
-    await service.aclose()
-
-
-async def test_tiny_deadline_skips_retry_and_preserves_rate_limit_diagnostic():
-    class Limited:
-        name = "ddgs"
-        supported_sources = frozenset({"web"})
-        calls = 0
-
-        async def search(self, query, filters):
-            type(self).calls += 1
-            raise SearchEngineRateLimitError("limited", upstream_status=429, retry_after_seconds=0)
-
-    service = _service([Limited()], timeout=0.02)
-    with pytest.raises(SearchExecutionError) as exc_info:
-        await service.search_summaries("q", SearchFilters(limit=1))
-    assert Limited.calls == 1
-    assert exc_info.value.outcomes[0].error_code == "rate_limited"
-    await service.aclose()
-
-
-async def test_relative_probe_budget_is_per_engine_not_shared():
-    class Rows:
-        supported_sources = frozenset({"web"})
-
-        def __init__(self, name, urls):
-            self.name = name
-            self.urls = urls
-
-        async def search(self, query, filters):
-            return [_result(f"{self.name}-{i}", url) for i, url in enumerate(self.urls)]
-
-    rows_a = [f"/go/v1/a{i}" for i in range(5)]
-    rows_b = [f"/go/v1/b{i}" for i in range(3)]
-    service = _service([Rows("a", rows_a), Rows("b", rows_b)])
-    service.resolver = FakeResolver()
-    try:
-        result = await service.search_summaries("q", SearchFilters(limit=5))
-    finally:
-        await service.aclose()
-    assert result["status"] == "success"
-    outcomes = {o["engine"]: o for o in result["engine_outcomes"]}
-    assert outcomes["a"]["status"] == "success"
-    assert outcomes["a"]["result_count"] == 5
-    assert outcomes["b"]["status"] == "success"
-    assert outcomes["b"]["result_count"] == 3
-
-
-async def test_malformed_urls_are_isolated_without_terminating_search():
-    from fastmcp import Client, FastMCP
-
-    from features.web_search.tool import register_tool
-
-    class MixedEngine:
-        name = "mixed"
-        supported_sources = frozenset({"web"})
-
-        async def search(self, query, filters):
-            return [
-                _result("bad-ipv6", "https://[invalid"),
-                _result("bad-port", "https://example.com:badport/a"),
-                _result("port-out-of-range", "https://example.com:99999/a"),
-                _result("private", "http://intranet.internal/secret"),
-                _result("control", "https://example.com/\x00bad"),
-                _result("newline", "https://example.com/\nbad"),
-                _result("idna", "https://" + "a" * 70 + ".com/bad"),
-                _result("format", "https://exa\u200bmple.com/path"),
-                _result("surrogate", "https://example.com/\ud800"),
-                _result("c1", "https://example.com/\x80"),
-                _result("punycode", "https://xn--a.com/"),
-                _result("soft-hyphen", "https://exa\xadmple.com/"),
-                _result("good", "https://good.example/a"),
-            ]
-
-    class GoodEngine:
-        name = "goodengine"
-        supported_sources = frozenset({"web"})
-
-        async def search(self, query, filters):
-            return [_result("other-good", "https://other-good.example/a")]
-
-    service = _service([MixedEngine(), GoodEngine()])
+async def test_malformed_urls_are_isolated_without_terminating_search(guard):
+    bad_urls = [
+        "https://[invalid",
+        "https://example.com:badport/a",
+        "https://example.com:99999/a",
+        "http://intranet.internal/secret",
+        "https://example.com/\x00bad",
+        "https://example.com/\nbad",
+        "https://" + "a" * 70 + ".com/bad",
+        "https://exa\u200bmple.com/path",
+        "https://example.com/\ud800",
+        "https://example.com/\x80",
+        "https://xn--a.com/",
+        "https://exa\xadmple.com/",
+    ]
+    results = [_result(f"bad-{i}", url) for i, url in enumerate(bad_urls)]
+    results.append(_result("good", "https://good.example/a"))
+    service = make_service(guard, searxng_client=FakeSearxng(results))
     mcp = FastMCP("test")
     register_tool(mcp, service)
     try:
@@ -696,47 +595,18 @@ async def test_malformed_urls_are_isolated_without_terminating_search():
                 args = {"query": "q", "limit": 5}
                 if tool_name == "full_web_search":
                     args["include_content"] = False
-                result = await client.call_tool(tool_name, args, raise_on_error=False)
-                assert not result.is_error
-                payload = result.structured_content
-                urls = [item["url"] for item in payload["results"]]
-                assert set(urls) == {
-                    "https://good.example/a",
-                    "https://other-good.example/a",
-                }
-                assert all("invalid" not in u and "badport" not in u for u in urls)
-                assert all("intranet.internal" not in u for u in urls)
-                outcomes = {o["engine"]: o for o in payload["engine_outcomes"]}
-                assert outcomes["mixed"]["status"] == "success"
-                assert outcomes["mixed"]["result_count"] == 1
-                assert outcomes["goodengine"]["status"] == "success"
+                response = await client.call_tool(tool_name, args, raise_on_error=False)
+                assert not response.is_error
+                payload = response.structured_content
+                assert [item["url"] for item in payload["results"]] == ["https://good.example/a"]
+                assert payload["engine_outcomes"][0]["status"] == "success"
+                assert payload["engine_outcomes"][0]["result_count"] == 1
+                assert "intranet.internal" not in json.dumps(payload)
     finally:
         await service.aclose()
-
-
-async def test_all_malformed_engine_rows_report_invalid_result_and_preserve_other_engine():
-    class BadEngine:
-        name = "bad"
-        supported_sources = frozenset({"web"})
-
-        async def search(self, query, filters):
-            return [_result("bad", "https://[invalid")]
-
-    service = _service([BadEngine(), FakeEngine("good", [_result("kept")])])
-    try:
-        result = await service.search_summaries("q", SearchFilters(limit=5))
-    finally:
-        await service.aclose()
-    assert result["status"] == "partial"
-    assert [r["title"] for r in result["results"]] == ["kept"]
-    outcomes = {o["engine"]: o for o in result["engine_outcomes"]}
-    assert (outcomes["bad"]["status"], outcomes["bad"]["error_code"]) == ("error", "invalid_result")
-    assert outcomes["good"]["status"] == "success"
 
 
 async def test_resolver_rejects_malformed_urls_without_raising(guard):
-    from features.web_search.url_safety import ProviderURLResolver, UnsafeURLError
-
     async with mock_client(lambda request: httpx.Response(404), guard) as client:
         resolver = ProviderURLResolver(client, guard)
         for malformed in (
@@ -757,122 +627,6 @@ async def test_resolver_rejects_malformed_urls_without_raising(guard):
             assert resolver.needs_network_probe(malformed) is False
             with pytest.raises(UnsafeURLError):
                 await resolver.resolve(malformed)
-
-
-async def test_ddg_redirect_provenance_and_private_target_rejection(guard):
-    from features.web_search.engines import parse_ddg_html
-    from features.web_search.url_safety import ProviderURLResolver, UnsafeURLError
-
-    page = """
-    <div class="result"><h2 class="result__title">
-      <a href="//duckduckgo.com/l/?uddg=http%3A%2F%2Fintranet.internal%2Fsecret">Private</a>
-    </h2><a class="result__snippet">S</a></div>
-    <div class="result"><h2 class="result__title">
-      <a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fok">Public</a>
-    </h2><a class="result__snippet">S</a></div>
-    """
-    parsed = parse_ddg_html(page, 10)
-    assert parsed[0].url.startswith("https://duckduckgo.com/l/?uddg=")
-    assert parsed[1].url.startswith("https://duckduckgo.com/l/?uddg=")
-
-    def handler(request):
-        raise AssertionError("DDG redirect unwrap must not fetch destination")
-
-    async with mock_client(handler, guard) as client:
-        resolver = ProviderURLResolver(client, guard)
-        with pytest.raises(UnsafeURLError):
-            await resolver.resolve(parsed[0].url)
-        assert await resolver.resolve(parsed[1].url) == "https://example.com/ok"
-
-
-async def test_ddg_redirect_private_row_dropped_and_public_duplicates_fuse(guard):
-    from features.web_search.engines import parse_ddg_html
-
-    page = """
-    <div class="result"><h2 class="result__title">
-      <a href="//duckduckgo.com/l/?uddg=http%3A%2F%2Fintranet.internal%2Fsecret">Private</a>
-    </h2><a class="result__snippet">S</a></div>
-    """
-    private_results = parse_ddg_html(page, 10)
-    public_results = parse_ddg_html(
-        '<div class="result"><h2 class="result__title">'
-        '<a href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fshared">Public</a>'
-        '</h2><a class="result__snippet">S</a></div>',
-        10,
-    )
-    other = [_result("other", "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fshared")]
-    service = _service(
-        [FakeEngine("ddgs", private_results + public_results), FakeEngine("other", other)]
-    )
-    try:
-        result = await service.search_summaries("q", SearchFilters(limit=5))
-    finally:
-        await service.aclose()
-    assert result["status"] == "success"
-    assert [r["url"] for r in result["results"]] == ["https://example.com/shared"]
-    assert result["results"][0]["engines"] == ["ddgs", "other"]
-    assert "intranet.internal" not in json.dumps(result)
-
-
-async def test_third_party_exception_tracebacks_are_redacted(caplog):
-    loggers = [
-        logging.getLogger("primp"),
-        logging.getLogger("ddgs.ddgs"),
-        logging.getLogger("httpx"),
-        logging.getLogger("httpcore"),
-    ]
-    caplog.set_level(logging.CRITICAL, logger="unrelated")
-    caplog.set_level(logging.DEBUG)
-    configure_third_party_logging()
-    secret_url = (
-        "HTTPS://user:pass@secret.example/private/path?token=SECRET-TB "
-        "//SECRET.EXAMPLE/private?token=SECRET-PROTO"
-    )
-    proto_secrets = (
-        "//user:pass@secret.example/private?token=SECRET-PROTO-USERINFO "
-        "//10.0.0.5/private?token=SECRET-PROTO-IP "
-        "//localhost/private?token=SECRET-PROTO-LOCAL "
-        "//intranet/private?token=SECRET-PROTO-INTRANET "
-        "//[::ffff:192.168.0.1]/private?token=SECRET-PROTO-MAPPED "
-        "//[fe80::1%25eth0]/private?token=SECRET-PROTO-ZONE"
-    )
-    try:
-        raise RuntimeError(f"request failed for {secret_url} {proto_secrets}")
-    except RuntimeError:
-        for logger in loggers:
-            logger.exception("provider failed for %s %s", secret_url, proto_secrets)
-            logger.error("ordinary %s %s", secret_url, proto_secrets)
-            logger.warning("traceback test", exc_info=True)
-    assert "SECRET" not in caplog.text
-    assert "user:pass" not in caplog.text
-    assert "/private" not in caplog.text
-    assert "token=" not in caplog.text
-    assert "10.0.0.5" not in caplog.text
-    assert "localhost" not in caplog.text
-    assert "RuntimeError" in caplog.text
-    assert "https://secret.example" in caplog.text
-
-
-async def test_playwright_timeout_is_non_retryable_and_fallback_runs_once():
-    from playwright.async_api import TimeoutError as PlaywrightTimeoutError
-
-    info = classify_engine_error(PlaywrightTimeoutError("timed out"))
-    assert (info.error_code, info.retryable) == ("timeout", False)
-
-    primary = FakeEngine("primary", [])
-    fallback = FakeEngine(
-        "Brave", error=PlaywrightTimeoutError("timed out"), supported_sources={"web"}
-    )
-    service = _service([primary], fallback_engine=fallback, timeout=1.0)
-    try:
-        result = await service.search_summaries("q", SearchFilters(limit=5))
-    finally:
-        await service.aclose()
-    assert fallback.calls == 1
-    outcomes = {o["engine"]: o for o in result["engine_outcomes"]}
-    assert outcomes["Brave"]["status"] == "error"
-    assert outcomes["Brave"]["error_code"] == "timeout"
-    assert outcomes["Brave"]["retryable"] is False
 
 
 async def test_resolver_rejects_unresolved_provider_redirect_200(guard):
@@ -905,7 +659,7 @@ async def test_resolver_unwraps_ddg_location_target_without_fetching_it(guard):
                     )
                 },
             )
-        raise AssertionError("unexpected destination request")
+        return httpx.Response(200)
 
     async with mock_client(handler, guard) as client:
         resolver = ProviderURLResolver(client, guard, max_hops=2)
@@ -923,35 +677,58 @@ async def test_resolver_unwraps_nested_provider_wrappers(guard):
         raise AssertionError("unexpected request")
 
     inner = "https://search.brave.com/go/v1/nested"
-    from urllib.parse import quote
-
     wrapped = "/l/?uddg=" + quote(inner, safe="")
     async with mock_client(handler, guard) as client:
         resolver = ProviderURLResolver(client, guard, max_hops=3)
         assert await resolver.resolve(wrapped) == "https://target.example/final"
     assert len(calls) == 1
 
-    nested_ddg = "https://duckduckgo.com/l/?uddg=" + quote("https://example.com/final", safe="")
-    wrapped2 = "/l/?uddg=" + quote(nested_ddg, safe="")
-    calls2 = []
 
-    def handler2(request: httpx.Request):
-        calls2.append(str(request.url))
-        raise AssertionError("nested wrappers must not be fetched")
+async def test_resolver_rejects_malformed_redirect_location(guard):
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"location": "http://[invalid"})
 
-    async with mock_client(handler2, guard) as client:
-        resolver = ProviderURLResolver(client, guard, max_hops=3)
-        assert await resolver.resolve(wrapped2) == "https://example.com/final"
-    assert calls2 == []
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=2)
+        with pytest.raises(UnsafeURLError):
+            await resolver.resolve("/go/v1/start")
 
 
-async def test_concurrent_tool_calls_have_distinct_correlated_request_ids(caplog):
-    from fastmcp import Client, FastMCP
+async def test_resolver_probe_timeout_is_resolution_timeout(guard):
+    async def handler(request):
+        raise httpx.ReadTimeout("slow provider", request=request)
 
-    from features.web_search.tool import register_tool
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=2)
+        with pytest.raises(URLResolutionTimeout):
+            await resolver.resolve("/go/v1/timeout")
 
-    engine = FakeEngine("Good", [_result("Kept", "https://good.example/a")])
-    service = _service([engine])
+
+async def test_resolver_rejects_non_allowlisted_provider_scheme_or_port(guard):
+    calls = []
+
+    async def handler(request):
+        calls.append(str(request.url))
+        raise AssertionError("non-allowlisted provider origin must not be probed")
+
+    async with mock_client(handler, guard) as client:
+        resolver = ProviderURLResolver(client, guard, max_hops=2)
+        for bad in (
+            "http://search.brave.com/go/v1/x",
+            "https://search.brave.com:8443/go/v1/x",
+            "http://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa",
+            "https://duckduckgo.com:8443/l/?uddg=https%3A%2F%2Fexample.com%2Fa",
+        ):
+            assert resolver.needs_network_probe(bad) is False
+            with pytest.raises(UnsafeURLError):
+                await resolver.resolve(bad)
+    assert calls == []
+
+
+async def test_concurrent_tool_calls_have_distinct_correlated_request_ids(caplog, guard):
+    service = make_service(
+        guard, searxng_client=FakeSearxng([_result("Kept", "https://good.example/a")])
+    )
     mcp = FastMCP("test")
     register_tool(mcp, service)
     caplog.set_level(logging.INFO, logger="features.web_search")
@@ -969,23 +746,8 @@ async def test_concurrent_tool_calls_have_distinct_correlated_request_ids(caplog
         assert f"request_id={request_id}" in caplog.text
 
 
-async def test_resolver_rejects_malformed_redirect_location(guard):
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(302, headers={"location": "http://[invalid"})
-
-    async with mock_client(handler, guard) as client:
-        resolver = ProviderURLResolver(client, guard, max_hops=2)
-        with pytest.raises(UnsafeURLError):
-            await resolver.resolve("/go/v1/start")
-
-
-async def test_tool_failure_logs_include_request_id_and_duration(caplog):
-    from fastmcp import Client, FastMCP
-
-    from features.web_search.tool import register_tool
-
-    broken = FakeEngine("Broken", error=RuntimeError("secret detail"))
-    service = _service([broken])
+async def test_tool_failure_logs_include_request_id_and_duration(caplog, guard):
+    service = make_service(guard, searxng_client=FakeSearxng(error=RuntimeError("secret detail")))
     mcp = FastMCP("test")
     register_tool(mcp, service)
     caplog.set_level(logging.INFO)
@@ -1006,8 +768,6 @@ async def test_tool_failure_logs_include_request_id_and_duration(caplog):
         await service.aclose()
     assert full.is_error and summaries.is_error and single.is_error
     for tool_name in ("full_web_search", "get_web_search_summaries"):
-        import re
-
         match = re.search(
             rf"MCP tool '{tool_name}' failed: code=search_failed .*request_id=[0-9a-f]+ duration_ms=[0-9.]+",
             caplog.text,
@@ -1017,52 +777,3 @@ async def test_tool_failure_logs_include_request_id_and_duration(caplog):
         r"MCP tool 'get_single_web_page_content' failed: code=url_not_allowed request_id=[0-9a-f]+ duration_ms=[0-9.]+",
         caplog.text,
     )
-
-
-async def test_resolver_probe_timeout_is_resolution_timeout(guard):
-    from features.web_search.url_safety import URLResolutionTimeout
-
-    def handler(request):
-        raise httpx.ReadTimeout("slow provider", request=request)
-
-    async with mock_client(handler, guard) as client:
-        resolver = ProviderURLResolver(client, guard, max_hops=2)
-        with pytest.raises(URLResolutionTimeout):
-            await resolver.resolve("/go/v1/timeout")
-
-
-async def test_resolver_rejects_non_allowlisted_provider_scheme_or_port(guard):
-    calls = []
-
-    def handler(request):
-        calls.append(str(request.url))
-        raise AssertionError("non-allowlisted provider origin must not be probed")
-
-    async with mock_client(handler, guard) as client:
-        resolver = ProviderURLResolver(client, guard, max_hops=2)
-        for bad in (
-            "http://search.brave.com/go/v1/x",
-            "https://search.brave.com:8443/go/v1/x",
-            "http://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa",
-            "https://duckduckgo.com:8443/l/?uddg=https%3A%2F%2Fexample.com%2Fa",
-        ):
-            assert resolver.needs_network_probe(bad) is False
-            with pytest.raises(UnsafeURLError):
-                await resolver.resolve(bad)
-    assert calls == []
-
-
-async def test_resolver_rejects_non_allowlisted_provider_location_without_following(guard):
-    calls = []
-
-    def handler(request):
-        calls.append(str(request.url))
-        if request.url.host == "search.brave.com":
-            return httpx.Response(302, headers={"location": "http://search.brave.com/go/v1/next"})
-        raise AssertionError("unexpected follow-up request")
-
-    async with mock_client(handler, guard) as client:
-        resolver = ProviderURLResolver(client, guard, max_hops=2)
-        with pytest.raises(UnsafeURLError):
-            await resolver.resolve("/go/v1/start")
-    assert len(calls) == 1

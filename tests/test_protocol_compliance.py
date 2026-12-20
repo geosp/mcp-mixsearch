@@ -201,18 +201,6 @@ async def test_search_state_payloads_validate_against_advertised_schema(transpor
         ("get_web_search_summaries", {"query": "partial_zero", "limit": 1}, "partial", 0),
         (
             "full_web_search",
-            {"query": "fallback", "limit": 1, "include_content": False},
-            "partial",
-            1,
-        ),
-        (
-            "full_web_search",
-            {"query": "fallback_fail", "limit": 2, "include_content": False},
-            "partial",
-            1,
-        ),
-        (
-            "full_web_search",
             {"query": "q", "limit": 1, "include_content": False, "source": "images"},
             "success",
             1,
@@ -233,9 +221,6 @@ async def test_search_state_payloads_validate_against_advertised_schema(transpor
                     if args["query"] == "partial_zero":
                         assert any(o["status"] == "error" for o in payload["engine_outcomes"])
                         assert any(o["status"] == "empty" for o in payload["engine_outcomes"])
-                    if args["query"] == "fallback":
-                        assert payload["engine_outcomes"][-1]["role"] == "fallback"
-                        assert payload["engine_outcomes"][-1]["status"] == "success"
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])
@@ -308,17 +293,6 @@ async def test_extraction_states_over_wire(transport: str):
                 assert "Engine outcomes:" in extraction_failed.content[0].text
                 assert "Fallback:" in extraction_failed.content[0].text
                 assert "Request ID:" in extraction_failed.content[0].text
-                crash = await _invoke(
-                    c,
-                    "full_web_search",
-                    {"query": "service_crash", "limit": 1, "include_content": False},
-                )
-                assert not crash.is_error
-                outcomes = {o["engine"]: o for o in crash.structured_content["engine_outcomes"]}
-                assert outcomes["Primary"]["status"] == "error"
-                assert outcomes["Primary"]["error_code"] == "invalid_result"
-                assert outcomes["Flaky"]["status"] == "success"
-                assert crash.structured_content["results"]
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])
@@ -369,89 +343,28 @@ async def test_search_failures_are_search_failed(transport: str):
     async with _clients(transport) as client:
         for server_mode in ("eager", "dynamic"):
             async with client(server_mode) as c:
-                for name, args, reason in [
-                    ("full_web_search", {"query": "fail", "limit": 1}, "all_engines_failed"),
-                    (
-                        "get_web_search_summaries",
-                        {"query": "fail", "limit": 1},
-                        "all_engines_failed",
-                    ),
-                    (
-                        "full_web_search",
-                        {"query": "q", "limit": 1, "source": "videos"},
-                        "no_applicable_engine",
-                    ),
-                    (
-                        "get_web_search_summaries",
-                        {"query": "q", "limit": 1, "source": "videos"},
-                        "no_applicable_engine",
-                    ),
-                ]:
-                    result = await _invoke(c, name, args)
+                for name in ("full_web_search", "get_web_search_summaries"):
+                    result = await _invoke(c, name, {"query": "fail", "limit": 1})
                     assert result.is_error
                     error = result.structured_content["error"]
                     assert error["code"] == "search_failed"
-                    assert error["details"]["reason"] == reason
-                    assert error["details"]["engine_outcomes"]
+                    assert error["details"]["reason"] == "all_engines_failed"
+                    assert error["details"]["engine_outcomes"] == [
+                        {
+                            "engine": "SearXNG",
+                            "role": "primary",
+                            "status": "error",
+                            "result_count": 0,
+                            "error_code": "execution_failed",
+                            "retryable": True,
+                            "upstream_status": None,
+                        }
+                    ]
+                    assert error["message"] == (
+                        "Search failed: all applicable search engines failed or timed out"
+                    )
                     assert "secret" not in result.content[0].text
                     assert "secret" not in str(result.structured_content)
-                    if reason == "all_engines_failed":
-                        assert error["message"] == (
-                            "Search failed: all applicable search engines failed or timed out"
-                        )
-                        assert error["details"]["engine_outcomes"] == [
-                            {
-                                "engine": "Primary",
-                                "role": "primary",
-                                "status": "error",
-                                "result_count": 0,
-                                "error_code": "execution_failed",
-                                "retryable": True,
-                                "upstream_status": None,
-                            },
-                            {
-                                "engine": "Flaky",
-                                "role": "primary",
-                                "status": "error",
-                                "result_count": 0,
-                                "error_code": "execution_failed",
-                                "retryable": True,
-                                "upstream_status": None,
-                            },
-                            {
-                                "engine": "Fallback",
-                                "role": "fallback",
-                                "status": "error",
-                                "result_count": 0,
-                                "error_code": "execution_failed",
-                                "retryable": True,
-                                "upstream_status": None,
-                            },
-                        ]
-                    else:
-                        assert error["message"] == (
-                            "Search failed: no search engine supports the requested source"
-                        )
-                        assert error["details"]["engine_outcomes"] == [
-                            {
-                                "engine": "Primary",
-                                "role": "primary",
-                                "status": "unsupported",
-                                "result_count": 0,
-                                "error_code": None,
-                                "retryable": False,
-                                "upstream_status": None,
-                            },
-                            {
-                                "engine": "Flaky",
-                                "role": "primary",
-                                "status": "unsupported",
-                                "result_count": 0,
-                                "error_code": None,
-                                "retryable": False,
-                                "upstream_status": None,
-                            },
-                        ]
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])

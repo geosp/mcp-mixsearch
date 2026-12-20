@@ -6,11 +6,15 @@ httpx.MockTransport, and the browser is replaced by FakeBrowser.
 """
 
 from contextlib import asynccontextmanager
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Optional, Sequence
 
 import httpx
 import pytest
 
+from config import WebSearchConfig
+from features.web_search.models import SearchResult
+from features.web_search.searxng import SearxngResponse
+from features.web_search.service import WebSearchService
 from features.web_search.url_safety import URLGuard
 
 PUBLIC_IP = "93.184.215.14"
@@ -95,3 +99,71 @@ class FakeBrowser:
 
     async def close(self) -> None:
         pass
+
+
+class FakeSearxng:
+    """Controlled SearxngBackend returning normalized responses or raising."""
+
+    def __init__(
+        self,
+        results: Optional[Sequence[SearchResult]] = None,
+        *,
+        error: Optional[BaseException] = None,
+        delay: float = 0.0,
+        unresponsive: Sequence[tuple[str, str]] = (),
+        raw_result_count: Optional[int] = None,
+        malformed_count: int = 0,
+    ):
+        self.results = list(results or [])
+        self.error = error
+        self.delay = delay
+        self.unresponsive = list(unresponsive)
+        self.raw_result_count = len(self.results) if raw_result_count is None else raw_result_count
+        self.malformed_count = malformed_count
+        self.calls = 0
+        self.queries: List[str] = []
+        self.filters = []
+
+    async def search(self, query: str, filters):
+        import asyncio
+
+        self.calls += 1
+        self.queries.append(query)
+        self.filters.append(filters)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
+        return SearxngResponse(
+            results=list(self.results),
+            raw_result_count=self.raw_result_count,
+            malformed_count=self.malformed_count,
+            unresponsive_engines=list(self.unresponsive),
+        )
+
+    async def aclose(self) -> None:
+        pass
+
+
+def make_service(
+    guard: URLGuard,
+    searxng_client=None,
+    handler: Optional[Callable[[httpx.Request], httpx.Response]] = None,
+    browser=None,
+    config: Optional[WebSearchConfig] = None,
+    resolver=None,
+) -> WebSearchService:
+    """WebSearchService wired to MockTransport, FakeBrowser and a controlled SearXNG backend."""
+    http_handler = handler or (lambda request: httpx.Response(200, text="ok"))
+    client = mock_client(http_handler, guard)
+    service = WebSearchService(
+        config or WebSearchConfig(),
+        guard=guard,
+        http_client=client,
+        browser=browser or FakeBrowser(),
+        searxng_client=searxng_client or FakeSearxng(),
+        resolver=resolver,
+    )
+    service.retry_base_delay_seconds = 0.0
+    service.retry_max_delay_seconds = 0.0
+    return service

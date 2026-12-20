@@ -8,6 +8,7 @@ release pairs with this provider release and what a programmatic client must cha
 
 | Provider (`mcp-mixsearch`) | Service Kit (`mcp-service-kit`) | FastMCP | Tool output |
 | --- | --- | --- | --- |
+| 5.0.0 | `v0.4.1` | `>=4.1.3,<4.3` | typed output with SearXNG backend, unresponsive-provider diagnostics, required non-configured fallback decision, request_id, diagnostics footer and unchanged extraction routing |
 | 4.0.0 | `v0.4.1` | `>=4.1.3,<4.3` | typed output with engine diagnostics, fallback decision, request_id, diagnostics footer and blocked/content-type extraction routing |
 | 3.0.0 | `v0.4.1` | `>=4.1.3,<4.3` | typed `outputSchema` + `structuredContent`; explicit search/extraction states; structured framework errors |
 | 2.0.0 (untagged `main` baseline) | `v0.4.0` | `>=4.1.3,<4.3` | typed output; dynamic discovery default |
@@ -22,6 +23,44 @@ immutable image digest), not a floating kit ref.
 output and is not a 2.0.0 rollback target. Merging to `main` moves the floating `:main`/`:latest`
 images (published on every push to `main`) to 3.0.0 before the `v3.0.0` tag exists; pin an immutable
 sha/digest if you need to stay on 2.0.0.
+
+## What changed in 5.0.0 (breaking from 4.0.0)
+
+1. **SearXNG is the sole search backend.** MixSearch queries the configured trusted SearXNG JSON
+   endpoint (`SEARXNG_BASE_URL`) instead of maintaining Brave API, DDGS, DuckDuckGo and Brave
+   browser search engines, RRF fusion and browser search fallback. The `outputSchema` fields and
+   enums are unchanged, but `engine_outcomes` now contains one aggregate primary `SearXNG` outcome
+   (accepted unique resolved results returned after `limit`, so it equals `total_results` on
+   success) followed by one non-retryable error outcome per SearXNG `unresponsive_engines` entry.
+   Result `engines` carries SearXNG's upstream provider attribution. DDGS/Brave/DuckDuckGo search
+   code, dependency, configuration and tests are removed.
+2. **Fallback is always `not_configured`.** Both search responses and `search_failed.details`
+   require `fallback = {engine: null, status: "not_configured", reason: "no_fallback_engine"}`.
+   Schema compatibility values remain documented, but no fallback engine is attempted.
+3. **Unresponsive-provider diagnostics are conservative.** SearXNG's free-text reasons map
+   conservatively to existing `error_code` values; unresponsive rows carry `retryable=false` and
+   `upstream_status=null` (even for `rate_limited`/`http_error`/`network_error`) because SearXNG
+   supplies neither HTTP status nor retryability. SearXNG endpoint failures keep the observed
+   HTTP status and bounded two-attempt retry classification; timeouts, malformed/redirect responses
+   and upstream provider rows are never retried. `status="partial"` can carry zero results when
+   SearXNG returns no raw rows plus unresponsive providers. All-invalid rows stay `search_failed`
+   (`invalid_result`) even with unresponsive providers.
+4. **Filter mapping and behavior differ upstream.** `source` maps to SearXNG `categories` (`web` ->
+   `general`), `recency_days` to `time_range` (`day/week/month/year`), and `language`/`country` to a
+   normalized SearXNG `language` locale; SearXNG has no separate country parameter and engines vary
+   in time/locale support. Invalid locale values are omitted. `limit` is applied client-side after
+   validation and canonical deduplication. See `tool-contract.md`.
+5. **Configuration migration (breaking).** `BRAVE_API_KEY`, `DDGS_BACKEND` and
+   `ENGINE_TIMEOUT_SECONDS` are removed; set `SEARXNG_BASE_URL` (default
+   `http://localhost:8080`; Compose sets `http://searxng:8080`) and optional
+   `SEARXNG_TIMEOUT_SECONDS` (default 15 s). Stale variables are ignored. SearXNG's JSON API must be
+   enabled. Docker Compose now runs a pinned private SearXNG service and requires `SEARXNG_SECRET`.
+6. **Compatibility and rollout.** No `outputSchema` fields/enums were removed or renamed, so clients
+   built for 4.0.0 can validate 5.0.0 responses; behavior changes (`fallback`, engine labels,
+   `result_count` post-limit semantics, `partial` zero-result outcomes, `no_applicable_engine`
+   retained but unreachable) may still affect strict consumers. Keep the 4.0.0 image for rollback
+   with its legacy configuration; no data migration exists. Issue #35's legacy DDGS-specific fixes
+   are superseded by this migration and remain open until replacement behavior is verified.
 
 ## What changed in 4.0.0 (breaking from 3.0.0)
 
@@ -173,10 +212,11 @@ sha/digest if you need to stay on 2.0.0.
 
 ### `mx-knowledge` status
 
-As of 2026-12-17, `geosp/mx-knowledge#9` is open and its repository main tree contains no MixSearch
-provider adapter code or pinned provider contract. No other repository is changed by this release;
-implement the adapter against 4.0.0 using the steps above when the adapter is added. In particular,
-do not pin an untagged 3.0.0 baseline; use the 3.0.0 → 4.0.0 migration steps above.
+As of 2026-12-19, `geosp/mx-knowledge#9` is open and its repository main tree contains no MixSearch
+provider adapter code or pinned provider contract. No other repository is changed by 5.0.0; the
+advertised schema remains compatible with 4.0.0 consumers, and adapters should read
+`engine_outcomes`/`fallback` values rather than assuming legacy engine names or fallback attempts.
+See the 5.0.0 section above and `docs/tool-contract.md` for the SearXNG semantics.
 
 ## Error code quick reference
 

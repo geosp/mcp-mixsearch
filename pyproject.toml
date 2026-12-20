@@ -1,7 +1,7 @@
 [project]
 name = "mcp-mixsearch"
-version = "4.0.0"
-description = "MCP server for web search with multi-engine support and content extraction"
+version = "5.0.0"
+description = "MCP server for SearXNG-backed web search with content extraction"
 readme = "README.md"
 requires-python = ">=3.13"
 license = {file = "LICENSE"}
@@ -34,7 +34,6 @@ dependencies = [
     "httpx>=0.28.1",
     "fake-useragent>=2.2.0",
     "mcp-service-kit @ git+https://github.com/geosp/mcp-service-kit@v0.4.1",
-    "ddgs>=9.16.1",
     "trafilatura>=2.3.1",
 ]
 

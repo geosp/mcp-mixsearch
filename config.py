@@ -6,10 +6,10 @@ variables when instantiated. Loading .env is handled by mcp-service-kit.
 """
 
 import os
-from typing import Optional
+from urllib.parse import urlsplit, urlunsplit
 
 from mcp_service_kit import BaseServerConfig
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,14 +17,20 @@ class WebSearchConfig(BaseSettings):
     """
     Web search configuration
 
-    Environment variables: BRAVE_API_KEY, MAX_CONTENT_LENGTH, MAX_CONCURRENT_REQUESTS,
-    ALLOW_PRIVATE_URLS, DDGS_BACKEND, ENGINE_TIMEOUT_SECONDS
+    Environment variables: SEARXNG_BASE_URL, SEARXNG_TIMEOUT_SECONDS, MAX_CONTENT_LENGTH,
+    MAX_CONCURRENT_REQUESTS, ALLOW_PRIVATE_URLS
     """
 
     model_config = SettingsConfigDict(extra="ignore")
 
-    brave_api_key: Optional[str] = Field(
-        default=None, description="Brave Search API key; enables the Brave API engine"
+    searxng_base_url: str = Field(
+        default="http://localhost:8080",
+        description="Base URL of the trusted SearXNG instance (http/https, no credentials/query/fragment)",
+    )
+    searxng_timeout_seconds: float = Field(
+        default=15.0,
+        gt=0,
+        description="Seconds allowed for a SearXNG search request including bounded retries",
     )
     max_content_length: int = Field(default=500000, description="Max content length for extraction")
     max_concurrent_requests: int = Field(
@@ -34,12 +40,27 @@ class WebSearchConfig(BaseSettings):
         default=False,
         description="Allow fetching loopback, private and link-local addresses (only for trusted networks)",
     )
-    ddgs_backend: str = Field(
-        default="auto", description="ddgs backend(s), e.g. 'auto' or 'duckduckgo,bing'"
-    )
-    engine_timeout_seconds: float = Field(
-        default=10.0, gt=0, description="Seconds to wait for each search engine queried in parallel"
-    )
+
+    @field_validator("searxng_base_url")
+    @classmethod
+    def _validate_searxng_base_url(cls, value: str) -> str:
+        raw = value.strip()
+        if not raw or "?" in raw or "#" in raw or any(ch.isspace() for ch in raw):
+            raise ValueError("SEARXNG_BASE_URL must be an http(s) base URL without query/fragment")
+        try:
+            parts = urlsplit(raw)
+            parts.port
+        except ValueError as exc:
+            raise ValueError("SEARXNG_BASE_URL is not a valid URL") from exc
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https"):
+            raise ValueError("SEARXNG_BASE_URL must use http or https")
+        if not parts.hostname:
+            raise ValueError("SEARXNG_BASE_URL must include a host")
+        if parts.username is not None or parts.password is not None:
+            raise ValueError("SEARXNG_BASE_URL must not include credentials")
+        path = parts.path.rstrip("/")
+        return urlunsplit((scheme, parts.netloc, path, "", ""))
 
 
 def _default_server_config() -> BaseServerConfig:
