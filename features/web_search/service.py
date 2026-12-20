@@ -311,10 +311,14 @@ class WebSearchService:
                 )
 
     async def aclose(self) -> None:
-        """Close the SearXNG client, HTTP client and browser"""
-        await self.searxng_client.aclose()
-        await self.http_client.aclose()
-        await self.browser.close()
+        """Close the SearXNG client, HTTP client and browser, attempting every close."""
+        try:
+            await self.searxng_client.aclose()
+        finally:
+            try:
+                await self.http_client.aclose()
+            finally:
+                await self.browser.close()
 
     async def _search(
         self, query: str, filters: SearchFilters
@@ -328,22 +332,27 @@ class WebSearchService:
         candidates = valid_rows[: filters.limit + RESOLUTION_LOOKAHEAD]
         resolution_start = time.monotonic()
         accepted, resolution_timeout = await self._resolve_rows(
-            candidates, probe_budget=[filters.limit]
+            candidates, probe_budget=[len(candidates)]
         )
-        results = dedupe_results(accepted)[: filters.limit]
+        deduped = dedupe_results(accepted)
+        results = deduped[: filters.limit]
         resolution_ms = (time.monotonic() - resolution_start) * 1000
         rejected_count = (
             response.malformed_count + len(rejected_reasons) + (len(candidates) - len(accepted))
         )
+        skipped_beyond_window = max(0, len(valid_rows) - len(candidates))
         logger.info(
-            "searxng validation: request_id=%s raw_results=%d malformed=%d valid=%d candidates=%d accepted=%d rejected=%d resolution_timeout=%s validation_reasons=%s duration_ms=%.1f",
+            "searxng validation: request_id=%s raw_results=%d malformed=%d valid=%d candidates=%d resolved=%d unique=%d returned=%d rejected=%d skipped_beyond_window=%d resolution_timeout=%s validation_reasons=%s duration_ms=%.2f",
             request_id,
             response.raw_result_count,
             response.malformed_count,
             len(valid_rows),
             len(candidates),
+            len(accepted),
+            len(deduped),
             len(results),
             rejected_count,
+            skipped_beyond_window,
             resolution_timeout,
             ",".join(sorted(set(rejected_reasons))) or "none",
             resolution_ms,
@@ -512,14 +521,12 @@ class WebSearchService:
                     and last_info.error_code != "timeout"
                     and attempts < self.retry_max_attempts
                 ):
-                    delay = (
+                    raw_delay = (
                         last_info.retry_after_seconds
                         if last_info.retry_after_seconds is not None
-                        else min(
-                            self.retry_base_delay_seconds * (2 ** (attempts - 1)),
-                            self.retry_max_delay_seconds,
-                        )
+                        else self.retry_base_delay_seconds * (2 ** (attempts - 1))
                     )
+                    delay = min(raw_delay, self.retry_max_delay_seconds)
                     remaining_after = deadline - time.monotonic()
                     if delay + MIN_RETRY_ATTEMPT_SECONDS <= remaining_after:
                         logger.info(

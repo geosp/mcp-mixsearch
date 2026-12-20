@@ -166,7 +166,7 @@ def test_unresponsive_outcomes_are_non_retryable_and_ordered():
 
 
 @pytest.mark.asyncio
-async def test_client_request_params_path_prefix_and_headers():
+async def test_client_request_params_and_path_prefix():
     seen = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
@@ -180,7 +180,9 @@ async def test_client_request_params_path_prefix_and_headers():
     )
     response = await backend.search("hello world", filters)
     assert response.results == []
+    assert len(seen) == 1
     request = seen[0]
+    assert request.method == "GET"
     assert request.url.path == "/searxng/search"
     assert request.url.params["q"] == "hello world"
     assert request.url.params["format"] == "json"
@@ -188,6 +190,7 @@ async def test_client_request_params_path_prefix_and_headers():
     assert request.url.params["time_range"] == "week"
     assert request.url.params["language"] == "fr-CA"
     await backend.aclose()
+    assert client.is_closed is True
 
 
 @pytest.mark.asyncio
@@ -256,4 +259,60 @@ async def test_client_applies_configured_timeout_to_request():
         "write": 2.0,
         "pool": 2.0,
     }
+    await backend.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [201, 202, 204])
+async def test_client_rejects_non_200_success_status(status):
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"results": []})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    backend = SearxngClient("http://searxng:8080", timeout=2.0, http_client=client)
+    with pytest.raises(SearchEngineUnexpectedResponseError) as exc:
+        await backend.search("q", SearchFilters())
+    assert exc.value.upstream_status == status
+    await backend.aclose()
+
+
+@pytest.mark.asyncio
+async def test_client_malformed_unresponsive_field_through_search():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"results": [], "unresponsive_engines": [["qwant"]]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    backend = SearxngClient("http://searxng:8080", timeout=2.0, http_client=client)
+    with pytest.raises(SearchEngineUnexpectedResponseError) as exc:
+        await backend.search("q", SearchFilters())
+    assert exc.value.upstream_status == 200
+
+
+@pytest.mark.asyncio
+async def test_default_client_is_unguarded_and_does_not_follow_redirects():
+    backend = SearxngClient("http://searxng:8080", timeout=2.0)
+    try:
+        assert backend._client.follow_redirects is False
+        assert backend._client.event_hooks["request"] == []
+    finally:
+        await backend.aclose()
+    assert backend._client.is_closed is True
+
+
+@pytest.mark.asyncio
+async def test_injected_following_client_cannot_follow_redirect():
+    seen = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url)
+        if len(seen) == 1:
+            return httpx.Response(302, headers={"Location": "http://169.254.169.254/"})
+        raise AssertionError("redirect target must not be requested")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True)
+    backend = SearxngClient("http://searxng:8080", timeout=2.0, http_client=client)
+    with pytest.raises(SearchEngineUnexpectedResponseError) as exc:
+        await backend.search("q", SearchFilters())
+    assert exc.value.upstream_status == 302
+    assert len(seen) == 1
     await backend.aclose()

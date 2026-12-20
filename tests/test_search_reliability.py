@@ -45,32 +45,15 @@ from features.web_search.url_safety import (
     URLResolutionTimeout,
 )
 
-from .conftest import FakeSearxng, make_service, mock_client
+from .conftest import (
+    FakeSearxng,
+    make_service,
+    mock_client,
+)
 
 
 def _result(title: str, url: str = "https://example.com/a") -> SearchResult:
     return SearchResult(title=title, url=url, description="D")
-
-
-class FakeResolver:
-    def __init__(self, delays=None, fail_urls=None):
-        self.delays = delays or {}
-        self.fail_urls = set(fail_urls or ())
-        self.calls = []
-
-    def needs_network_probe(self, url: object) -> bool:
-        return isinstance(url, str) and url.startswith("/")
-
-    async def resolve(self, url: str) -> str:
-        self.calls.append(url)
-        delay = self.delays.get(url, 0)
-        if delay:
-            await asyncio.sleep(delay)
-        if url in self.fail_urls:
-            raise UnsafeURLError("rejected")
-        if url.startswith("/"):
-            return "https://resolved.example" + url
-        return url
 
 
 def test_parse_retry_after_seconds_and_http_date():
@@ -208,36 +191,6 @@ async def test_retry_after_larger_than_deadline_skips_retry_and_keeps_diagnostic
         "rate_limited",
         True,
         429,
-    )
-    assert "Retrying search engine" not in caplog.text
-
-
-async def test_resolution_timeout_preserves_accepted_rows_and_maps_timeout(guard):
-    slow_url = "https://slow.example/a"
-    good_url = "https://good.example/a"
-    searxng = FakeSearxng([_result("good", good_url), _result("slow", slow_url)])
-    service = make_service(guard, searxng_client=searxng)
-    service.resolver = FakeResolver(delays={slow_url: 0.1})
-    service.url_resolution_timeout = 0.02
-    try:
-        summaries = await service.search_summaries("q", SearchFilters(limit=1))
-    finally:
-        await service.aclose()
-    assert summaries["status"] == "success"
-    assert [r["url"] for r in summaries["results"]] == [good_url]
-    assert summaries["engine_outcomes"][0]["result_count"] == 1
-
-    only_slow = make_service(guard, searxng_client=FakeSearxng([_result("slow", slow_url)]))
-    only_slow.resolver = FakeResolver(delays={slow_url: 0.1})
-    only_slow.url_resolution_timeout = 0.01
-    try:
-        with pytest.raises(SearchExecutionError) as exc:
-            await only_slow.search_summaries("q", SearchFilters(limit=1))
-    finally:
-        await only_slow.aclose()
-    assert (exc.value.outcomes[0].status, exc.value.outcomes[0].error_code) == (
-        "error",
-        "timeout",
     )
 
 

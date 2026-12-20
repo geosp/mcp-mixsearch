@@ -94,8 +94,8 @@ class SearchFilters:
     @property
     def searxng_language(self) -> Optional[str]:
         """Normalized SearXNG ``language`` locale, e.g. ``en``, ``en-US`` or ``pt-BR``."""
-        language = self.language.lower() if self.language else None
-        country = self.country.lower() if self.country else None
+        language = self.language.strip().lower() if self.language else None
+        country = self.country.strip().lower() if self.country else None
         lang: Optional[str] = None
         region: Optional[str] = None
         if language:

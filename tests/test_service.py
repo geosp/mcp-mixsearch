@@ -15,34 +15,22 @@ from features.web_search.models import (
     SearchResult,
     exception_class_chain,
 )
-from features.web_search.url_safety import UnsafeURLError, URLGuard
+from features.web_search.service import WebSearchService
+from features.web_search.url_safety import URLGuard
 
-from .conftest import FakeBrowser, FakePage, FakeSearxng, make_resolver, make_service
+from .conftest import (
+    FakeBrowser,
+    FakePage,
+    FakeResolver,
+    FakeSearxng,
+    make_resolver,
+    make_service,
+    mock_client,
+)
 
 
 def result(title, url="https://example.com/a", description=""):
     return SearchResult(title=title, url=url, description=description)
-
-
-class FakeResolver:
-    def __init__(self, delays=None, fail_urls=None):
-        self.delays = delays or {}
-        self.fail_urls = set(fail_urls or ())
-        self.calls = []
-
-    def needs_network_probe(self, url) -> bool:
-        return isinstance(url, str) and url.startswith("/")
-
-    async def resolve(self, url: str) -> str:
-        self.calls.append(url)
-        delay = self.delays.get(url, 0)
-        if delay:
-            await asyncio.sleep(delay)
-        if url in self.fail_urls:
-            raise UnsafeURLError("rejected")
-        if url.startswith("/"):
-            return "https://resolved.example" + url
-        return url
 
 
 async def test_success_passes_filters_and_preserves_order_and_provenance(guard):
@@ -478,6 +466,9 @@ async def test_config_env_and_validation(monkeypatch):
         "http://host#frag",
         "http://",
         "http://host:bad",
+        "http://host:",
+        "http://host\x00",
+        "http://host\x7f",
         "not a url",
     ],
 )
@@ -528,3 +519,247 @@ async def test_info_logs_do_not_include_raw_query_or_url(guard, caplog):
         await service.aclose()
     assert "SECRET-QUERY-VALUE" not in caplog.text
     assert "SECRET-URL-VALUE" not in caplog.text
+
+
+async def test_probe_budget_covers_lookahead_window_for_wrapper_urls(guard):
+    urls = [f"https://search.brave.com/go/v1/rank{i}" for i in range(12)]
+    resolver = FakeResolver(fail_urls=urls[:5])
+    searxng = FakeSearxng([result(f"r{i}", url) for i, url in enumerate(urls)])
+    service = make_service(guard, searxng_client=searxng)
+    service.resolver = resolver
+    try:
+        payload = await service.search_summaries("q", SearchFilters(limit=5))
+    finally:
+        await service.aclose()
+    assert payload["status"] == "success"
+    assert [r["url"] for r in payload["results"]] == urls[5:10]
+    assert payload["engine_outcomes"][0]["result_count"] == 5
+    assert len(resolver.calls) == 12
+
+
+async def test_all_unsafe_rows_fail_as_invalid_result(guard):
+    urls = ["https://a.example/1", "https://b.example/2"]
+    resolver = FakeResolver(fail_urls=urls)
+    service = make_service(
+        guard, searxng_client=FakeSearxng([result("a", urls[0]), result("b", urls[1])])
+    )
+    service.resolver = resolver
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await service.search_summaries("q", SearchFilters(limit=2))
+    finally:
+        await service.aclose()
+    outcome = exc.value.outcomes[0]
+    assert (outcome.engine, outcome.status, outcome.error_code, outcome.result_count) == (
+        "SearXNG",
+        "error",
+        "invalid_result",
+        0,
+    )
+    assert resolver.calls == urls
+
+
+async def test_mixed_malformed_valid_and_rejected_rows_log_safe_counts(guard, caplog):
+    caplog.set_level(logging.INFO, logger="features.web_search")
+    valid = result("Good", "https://good.example/a")
+    merged = SearchResult(title="Title " * 70, url="https://merged.example/a", description="D")
+    searxng = FakeSearxng([valid, merged], raw_result_count=3, malformed_count=1)
+    service = make_service(guard, searxng_client=searxng)
+    try:
+        payload = await service.search_summaries("SECRET QUERY", SearchFilters(limit=5))
+    finally:
+        await service.aclose()
+    assert payload["status"] == "success"
+    assert [r["title"] for r in payload["results"]] == ["Good"]
+    assert payload["engine_outcomes"][0]["result_count"] == 1
+    assert "searxng validation:" in caplog.text
+    assert "raw_results=3" in caplog.text
+    assert "malformed=1" in caplog.text
+    assert "validation_reasons=merged_title" in caplog.text
+    assert "SECRET QUERY" not in caplog.text
+    assert "https://good.example" not in caplog.text
+
+
+async def test_default_wiring_uses_config_base_url_timeout_and_separate_client(guard):
+    from features.web_search.searxng import SearxngClient
+
+    seen = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200, json={"results": [{"url": "https://good.example/a", "title": "T", "content": "D"}]}
+        )
+
+    searxng_http = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    guard = URLGuard(resolver=make_resolver({"intranet.internal": ["10.0.0.5"]}))
+    guarded_http = mock_client(lambda request: httpx.Response(200, text="ok"), guard)
+    config = WebSearchConfig(
+        searxng_base_url="http://searxng:8080/searxng/",
+        searxng_timeout_seconds=7,
+    )
+    service = WebSearchService(
+        config,
+        guard=guard,
+        http_client=guarded_http,
+        browser=FakeBrowser(),
+        searxng_http_client=searxng_http,
+    )
+    assert isinstance(service.searxng_client, SearxngClient)
+    assert service.searxng_client.base_url == "http://searxng:8080/searxng"
+    assert service.searxng_client._client is searxng_http
+    assert service.searxng_client._client is not service.http_client
+    assert len(service.http_client.event_hooks["request"]) == 1
+    assert service.searxng_client._client.event_hooks["request"] == []
+    try:
+        payload = await service.search_summaries("hello", SearchFilters(limit=2))
+        assert payload["status"] == "success"
+        assert len(seen) == 1
+        request = seen[0]
+        assert request.method == "GET"
+        assert str(request.url.copy_with(query=None)) == "http://searxng:8080/searxng/search"
+        assert request.url.params["q"] == "hello"
+        assert request.url.params["format"] == "json"
+        assert request.extensions["timeout"] == {
+            "connect": 7.0,
+            "read": 7.0,
+            "write": 7.0,
+            "pool": 7.0,
+        }
+    finally:
+        await service.aclose()
+    assert searxng_http.is_closed is True
+    assert guarded_http.is_closed is True
+
+
+async def test_default_searxng_client_is_separate_unguarded_and_no_redirects(guard):
+    from features.web_search.searxng import SearxngClient
+
+    config = WebSearchConfig(searxng_base_url="http://searxng:8080", searxng_timeout_seconds=3)
+    service = WebSearchService(config, guard=guard, browser=FakeBrowser())
+    try:
+        client = service.searxng_client
+        assert isinstance(client, SearxngClient)
+        assert client._client is not service.http_client
+        assert client._client.follow_redirects is False
+        assert client._client.event_hooks["request"] == []
+        assert len(service.http_client.event_hooks["request"]) == 1
+        assert client.base_url == "http://searxng:8080"
+    finally:
+        await service.aclose()
+    assert client._client.is_closed is True
+    assert service.http_client.is_closed is True
+
+
+async def test_endpoint_second_attempt_is_cut_by_remaining_deadline(guard):
+    class SlowSecond(FakeSearxng):
+        async def search(self, query, filters):
+            self.calls += 1
+            if self.calls == 1:
+                raise SearchEngineRateLimitError(
+                    "limited", upstream_status=429, retry_after_seconds=0
+                )
+            await asyncio.sleep(5)
+            return await super().search(query, filters)
+
+    searxng = SlowSecond([result("late")])
+    service = make_service(
+        guard,
+        searxng_client=searxng,
+        config=WebSearchConfig(searxng_timeout_seconds=0.2),
+    )
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await service.search_summaries("q", SearchFilters())
+    finally:
+        await service.aclose()
+    elapsed = loop.time() - start
+    assert elapsed < 0.6
+    assert searxng.calls == 2
+    outcome = exc.value.outcomes[0]
+    assert (outcome.status, outcome.error_code) == ("timeout", "timeout")
+
+
+@pytest.mark.parametrize(
+    "retry_after, expected_delay",
+    [(None, 0.5), (1.25, 1.25), (10.0, 5.0)],
+)
+async def test_retry_delay_uses_backoff_and_caps_retry_after(
+    monkeypatch, guard, retry_after, expected_delay
+):
+    delays = []
+
+    async def fake_sleep(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr("features.web_search.service.asyncio.sleep", fake_sleep)
+    error = SearchEngineRateLimitError(
+        "limited", upstream_status=429, retry_after_seconds=retry_after
+    )
+    searxng = FakeSearxng(error=error)
+    service = make_service(
+        guard,
+        searxng_client=searxng,
+        config=WebSearchConfig(searxng_timeout_seconds=15),
+    )
+    service.retry_base_delay_seconds = 0.5
+    service.retry_max_delay_seconds = 5.0
+    try:
+        with pytest.raises(SearchExecutionError) as exc:
+            await service.search_summaries("q", SearchFilters())
+    finally:
+        await service.aclose()
+    assert searxng.calls == 2
+    assert delays == [expected_delay]
+    assert exc.value.outcomes[0].error_code == "rate_limited"
+
+
+async def test_aclose_attempts_remaining_closes_when_first_raises(guard):
+    class ExplodingBackend:
+        async def search(self, query, filters):
+            raise AssertionError
+
+        async def aclose(self):
+            raise RuntimeError("close failed")
+
+    class ClosingHttp:
+        def __init__(self):
+            self.closed = False
+
+        async def aclose(self):
+            self.closed = True
+
+    class ClosingBrowser:
+        def __init__(self):
+            self.closed = False
+
+        async def close(self):
+            self.closed = True
+
+    service = make_service(guard)
+    service.searxng_client = ExplodingBackend()
+    http = ClosingHttp()
+    browser = ClosingBrowser()
+    service.http_client = http
+    service.browser = browser
+    with pytest.raises(RuntimeError):
+        await service.aclose()
+    assert http.closed is True
+    assert browser.closed is True
+
+
+async def test_resolution_preserves_rank_order_when_later_row_finishes_first(guard):
+    first = "https://first.example/a"
+    second = "https://second.example/b"
+    resolver = FakeResolver(delays={first: 0.04})
+    service = make_service(
+        guard, searxng_client=FakeSearxng([result("First", first), result("Second", second)])
+    )
+    service.resolver = resolver
+    try:
+        payload = await service.search_summaries("q", SearchFilters(limit=2))
+    finally:
+        await service.aclose()
+    assert [r["title"] for r in payload["results"]] == ["First", "Second"]

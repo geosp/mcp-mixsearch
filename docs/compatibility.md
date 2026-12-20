@@ -66,7 +66,7 @@ sha/digest if you need to stay on 2.0.0.
 
 1. **Engine outcomes gain safe diagnostics.** `engine_outcomes` items now require `error_code`,
    `retryable` and `upstream_status`; `result_count` counts accepted/resolved rows. A row rejected as
-   malformed/unsafe/unlisted produces `error`/`invalid_result`; resolution timeout with no accepted rows
+   malformed/rejected/unsafe produces `error`/`invalid_result`; resolution timeout with no accepted rows
    produces `error`/`timeout`; resolution timeout preserves accepted rows. Engine error codes are
    `timeout`, `rate_limited`, `blocked`, `unexpected_response`, `http_error`, `network_error`,
    `execution_failed`, `invalid_result`.

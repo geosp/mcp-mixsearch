@@ -167,3 +167,28 @@ def make_service(
     service.retry_base_delay_seconds = 0.0
     service.retry_max_delay_seconds = 0.0
     return service
+
+
+class FakeResolver:
+    def __init__(self, delays=None, fail_urls=None):
+        self.delays = delays or {}
+        self.fail_urls = set(fail_urls or ())
+        self.calls = []
+
+    def needs_network_probe(self, url: object) -> bool:
+        return isinstance(url, str) and (url.startswith("/") or "/go/v1/" in url)
+
+    async def resolve(self, url: str) -> str:
+        import asyncio
+
+        from features.web_search.url_safety import UnsafeURLError
+
+        self.calls.append(url)
+        delay = self.delays.get(url, 0)
+        if delay:
+            await asyncio.sleep(delay)
+        if url in self.fail_urls:
+            raise UnsafeURLError("rejected")
+        if url.startswith("/"):
+            return "https://resolved.example" + url
+        return url

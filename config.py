@@ -45,13 +45,20 @@ class WebSearchConfig(BaseSettings):
     @classmethod
     def _validate_searxng_base_url(cls, value: str) -> str:
         raw = value.strip()
-        if not raw or "?" in raw or "#" in raw or any(ch.isspace() for ch in raw):
+        if (
+            not raw
+            or "?" in raw
+            or "#" in raw
+            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw)
+        ):
             raise ValueError("SEARXNG_BASE_URL must be an http(s) base URL without query/fragment")
         try:
             parts = urlsplit(raw)
             parts.port
         except ValueError as exc:
             raise ValueError("SEARXNG_BASE_URL is not a valid URL") from exc
+        if parts.netloc.endswith(":"):
+            raise ValueError("SEARXNG_BASE_URL has an invalid port")
         scheme = parts.scheme.lower()
         if scheme not in ("http", "https"):
             raise ValueError("SEARXNG_BASE_URL must use http or https")

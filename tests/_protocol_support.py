@@ -63,17 +63,6 @@ class _ProtocolSearxng:
             return response([], [("qwant", "CAPTCHA")], raw=0)
         if query == "partial":
             return response([_mcp_result()], [("qwant", "CAPTCHA")], raw=1)
-        if query == "service_crash":
-            return response(
-                [
-                    SearchResult(
-                        title="Malformed",
-                        url="https://malformed.example",
-                        description="D",
-                        published_date=123,  # type: ignore[arg-type]
-                    )
-                ]
-            )
         if query == "malformed":
             return response(
                 [

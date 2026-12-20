@@ -34,6 +34,13 @@ async def test_full_search_extracts_content(service):
     )
     assert response["status"] in ("success", "partial")
     assert response["results"]
+    assert any(
+        item["fetch_status"] == "success"
+        and item["full_content"]
+        and item["content_preview"]
+        and item["word_count"] > 0
+        for item in response["results"]
+    )
 
 
 async def test_extract_single_page(service):

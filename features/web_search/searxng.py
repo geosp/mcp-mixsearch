@@ -104,7 +104,7 @@ def parse_unresponsive_engines(
             or not isinstance(entry[1], str)
         ):
             raise _unexpected("searxng returned malformed unresponsive_engines", upstream_status)
-        entries.append((entry[0], entry[1]))
+        entries.append((entry[0].strip(), entry[1]))
     return entries
 
 
@@ -199,7 +199,10 @@ class SearxngClient:
     async def search(self, query: str, filters: SearchFilters) -> SearxngResponse:
         params = {"q": query, "format": "json", **filters.searxng_params()}
         response = await self._client.get(
-            f"{self.base_url}/search", params=params, timeout=self.timeout
+            f"{self.base_url}/search",
+            params=params,
+            timeout=self.timeout,
+            follow_redirects=False,
         )
         if 300 <= response.status_code < 400:
             raise _unexpected("searxng returned a redirect", response.status_code)

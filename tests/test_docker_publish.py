@@ -125,6 +125,11 @@ def test_compose_deploys_pinned_private_searxng(path):
     assert searxng["logging"]["options"] == {"max-size": "10m", "max-file": "3"}
     assert not (set(services) & {"valkey", "redis"})
     assert "volumes" not in compose
+    for entry in environment:
+        key = entry.split("=", 1)[0]
+        assert not key.startswith("UWSGI_")
+        assert not key.startswith("GRANIAN_")
+    assert "urllib.request.urlopen" in " ".join(searxng["healthcheck"]["test"])
 
 
 def test_searxng_settings_enable_json_and_effective_trial_engines():
@@ -139,8 +144,25 @@ def test_searxng_settings_enable_json_and_effective_trial_engines():
     assert "secret_key" not in settings["server"]
     assert settings["general"]["contact_url"].startswith("mailto:")
     engines = {item["name"]: item for item in settings["engines"]}
+    for name in (
+        "duckduckgo",
+        "bing",
+        "startpage",
+        "qwant",
+        "mojeek",
+        "yahoo",
+        "wikipedia",
+        "wikidata",
+        "arxiv",
+        "github",
+        "github code",
+        "hackernews",
+        "stackexchange",
+        "pypi",
+        "docker hub",
+    ):
+        assert engines[name]["disabled"] is False, name
     for name in ("startpage", "mojeek", "github code"):
-        assert engines[name]["disabled"] is False
         assert engines[name]["inactive"] is False
     assert engines["ahmia"]["disabled"] is True
     assert engines["torch"]["disabled"] is True

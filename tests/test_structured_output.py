@@ -820,9 +820,88 @@ async def test_builder_defaults_missing_fetch_status_to_not_requested():
 
 async def test_advertised_schema_requires_fields_and_rejects_unknown_enums():
     schema = schemas.SearchResponse.model_json_schema()
-    assert {"status", "engine_outcomes", "results", "total_results", "query"} <= set(
-        schema["required"]
-    )
+    assert set(schema["required"]) == {
+        "query",
+        "results",
+        "total_results",
+        "status",
+        "engine_outcomes",
+        "fallback",
+        "request_id",
+    }
+    assert schema["properties"]["status"]["enum"] == ["success", "partial", "empty"]
+    item = schema["$defs"]["SearchResultItem"]
+    assert set(item["required"]) == {
+        "title",
+        "url",
+        "description",
+        "engines",
+        "published_date",
+        "retrieved_at",
+        "full_content",
+        "content_preview",
+        "word_count",
+        "fetch_status",
+        "error_code",
+        "error",
+    }
+    assert item["properties"]["fetch_status"]["enum"] == [
+        "not_requested",
+        "success",
+        "empty",
+        "error",
+    ]
+    assert item["properties"]["error_code"]["anyOf"][0]["enum"] == [
+        "url_not_allowed",
+        "fetch_failed",
+        "timeout",
+        "extraction_failed",
+        "blocked",
+    ]
+    outcome_schema = schema["$defs"]["EngineOutcomeItem"]
+    assert set(outcome_schema["required"]) == {
+        "engine",
+        "role",
+        "status",
+        "result_count",
+        "error_code",
+        "retryable",
+        "upstream_status",
+    }
+    assert outcome_schema["properties"]["role"]["enum"] == ["primary", "fallback"]
+    assert outcome_schema["properties"]["status"]["enum"] == [
+        "success",
+        "empty",
+        "error",
+        "timeout",
+        "unsupported",
+    ]
+    assert outcome_schema["properties"]["error_code"]["anyOf"][0]["enum"] == [
+        "timeout",
+        "rate_limited",
+        "blocked",
+        "unexpected_response",
+        "http_error",
+        "network_error",
+        "execution_failed",
+        "invalid_result",
+    ]
+    assert set(schemas.SummaryResponse.model_json_schema()["required"]) == set(schema["required"])
+    assert set(schemas.SummaryItem.model_json_schema()["required"]) == {
+        "title",
+        "url",
+        "description",
+        "engines",
+        "published_date",
+        "retrieved_at",
+    }
+    assert set(schemas.PageContent.model_json_schema()["required"]) == {
+        "url",
+        "content",
+        "word_count",
+        "request_id",
+        "retrieved_at",
+    }
     base = {
         "query": "q",
         "results": [],
@@ -845,6 +924,15 @@ async def test_advertised_schema_requires_fields_and_rejects_unknown_enums():
     jsonschema.validate(base, schema)
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({**base, "status": "garbage"}, schema)
+    missing = dict(base)
+    missing.pop("total_results")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(missing, schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(
+            {**base, "engine_outcomes": [{"engine": "SearXNG", "role": "primary"}]},
+            schema,
+        )
 
 
 async def test_real_service_resolver_failure_is_safe_url_not_allowed():

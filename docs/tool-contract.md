@@ -49,7 +49,7 @@ Both search tools (`full_web_search` and `get_web_search_summaries`) return thes
 | `partial` | SearXNG returned usable or zero rows and reported at least one unresponsive provider (error outcome); available results are returned (possibly zero) |
 
 When no successful or empty `SearXNG` outcome exists — SearXNG request timeout/HTTP failure/malformed
-payload, all raw rows rejected as malformed/unsafe/unlisted (`invalid_result`), or valid rows whose
+payload, all raw rows rejected as malformed/rejected/unsafe (`invalid_result`), or valid rows whose
 resolution timed out with none accepted (`timeout`) — **the tool returns `isError` with
 `search_failed`**, not a successful empty response. All-invalid rows stay `search_failed` even when
 unresponsive providers are also reported. The legacy `details.reason` values `all_engines_failed` and
@@ -65,7 +65,7 @@ emitted by the shipped configuration).
 | `role` | `"primary" \| "fallback"` | Always `primary` in shipped results; `fallback` remains in the schema for compatibility |
 | `status` | `"success" \| "empty" \| "error" \| "timeout" \| "unsupported"` | Aggregate status or unresponsive-provider `error`; `timeout` means the MixSearch SearXNG deadline expired |
 | `result_count` | integer ≥ 0 | SearXNG success: returned accepted unique resolved rows after `limit` (equals `total_results`); `0` for every other status |
-| `error_code` | enum or null | Stable failure code (`timeout`, `rate_limited`, `blocked`, `unexpected_response`, `http_error`, `network_error`, `execution_failed`, `invalid_result`); null for success/empty/unresponsive rows use mapped codes below |
+| `error_code` | enum or null | Stable failure code (`timeout`, `rate_limited`, `blocked`, `unexpected_response`, `http_error`, `network_error`, `execution_failed`, `invalid_result`); null for success/empty; mapped code for unresponsive-provider error rows |
 | `retryable` | boolean | True only for retryable non-timeout SearXNG endpoint failures; false for unresponsive-provider rows, timeouts and other outcomes |
 | `upstream_status` | integer or null | Observed SearXNG HTTP status when its response supplied one; null for unresponsive-provider rows (SearXNG supplies no upstream HTTP status) |
 
@@ -105,7 +105,7 @@ Engine error code semantics:
 | `http_error` | Other SearXNG HTTP 4xx/5xx (`Retry-After` honored for retryable 5xx/408) or provider HTTP error | true for SearXNG 5xx/408, else false |
 | `network_error` | Transport failure without a response status, or provider network/connection/SSL/proxy error | true for SearXNG transport; false for provider rows |
 | `execution_failed` | Unclassified SearXNG provider execution failure | true for SearXNG endpoint; false for provider rows |
-| `invalid_result` | All raw rows rejected as malformed/unsafe/unlisted | false |
+| `invalid_result` | All raw rows rejected as malformed/rejected/unsafe | false |
 
 Filter mapping and upstream behavior differences:
 
