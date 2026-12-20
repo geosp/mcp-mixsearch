@@ -187,11 +187,11 @@ async def test_search_state_payloads_validate_against_advertised_schema(transpor
         ("get_web_search_summaries", {"query": "empty", "limit": 1}, "empty", 0),
         (
             "full_web_search",
-            {"query": "partial", "limit": 1, "include_content": False},
+            {"query": "partial", "limit": 2, "include_content": False},
             "partial",
             1,
         ),
-        ("get_web_search_summaries", {"query": "partial", "limit": 1}, "partial", 1),
+        ("get_web_search_summaries", {"query": "partial", "limit": 2}, "partial", 1),
         (
             "full_web_search",
             {"query": "partial_zero", "limit": 1, "include_content": False},

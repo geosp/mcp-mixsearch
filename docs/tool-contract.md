@@ -40,22 +40,32 @@ Both search tools (`full_web_search` and `get_web_search_summaries`) return thes
 | `fallback` | object | Required decision `{engine, status, reason}`; shipped SearXNG integration always emits `{engine: null, status: "not_configured", reason: "no_fallback_engine"}` |
 | `request_id` | string | Opaque per-call identifier also present in provider error details and logs |
 
-`status` values:
+`status` values (accepted results are counted after URL validation, resolution, canonical
+deduplication and truncation to the normalized requested limit; the requested limit is an upper
+bound, not a guarantee of relevant results):
 
-| Status | Meaning |
-| --- | --- |
-| `success` | SearXNG succeeded with accepted results (and no unresponsive providers) |
-| `empty` | SearXNG returned no raw result rows and no unresponsive providers |
-| `partial` | SearXNG returned usable or zero rows and reported at least one unresponsive provider (error outcome); available results are returned (possibly zero) |
+| Accepted results | Upstream provider error outcomes | Status |
+| --- | --- | --- |
+| At the normalized requested limit | None or some | `success` |
+| Positive but below the limit | None | `success` |
+| Positive but below the limit | Some | `partial` |
+| Zero raw result rows | None | `empty` |
+| Zero raw result rows | Some | `partial` |
+
+`status="success"` therefore may coexist with upstream provider error outcomes (`engine_outcomes`
+rows with `status="error"`) when the requested result limit is fulfilled; those provider errors remain
+in diagnostics. `partial` means positive accepted results below the requested limit with at least one
+unresponsive provider, or zero raw result rows with at least one unresponsive provider. `empty` means
+SearXNG returned no raw result rows and no unresponsive providers.
 
 When no successful or empty `SearXNG` outcome exists — SearXNG request timeout/HTTP failure/malformed
 payload, all raw rows rejected as malformed/rejected/unsafe (`invalid_result`), or valid rows whose
 resolution timed out with none accepted (`timeout`) — **the tool returns `isError` with
-`search_failed`**, not a successful empty response. All-invalid rows stay `search_failed` even when
-unresponsive providers are also reported. The legacy `details.reason` values `all_engines_failed` and
-`no_applicable_engine` remain in the documented schema; the shipped SearXNG integration emits
-`all_engines_failed` for failures (`no_applicable_engine` is retained for compatibility and is not
-emitted by the shipped configuration).
+`search_failed`** (`details.reason="all_engines_failed"`). All-invalid rows stay `search_failed` even
+when unresponsive providers are also reported. The legacy `details.reason` values
+`all_engines_failed` and `no_applicable_engine` remain in the documented schema; the shipped SearXNG
+integration emits `all_engines_failed` for failures (`no_applicable_engine` is retained for schema
+compatibility and is not emitted by the shipped configuration).
 
 `engine_outcomes` item:
 
@@ -242,7 +252,8 @@ Success example:
 }
 ```
 
-Partial-success example (SearXNG returned results but reported an unresponsive provider):
+Partial-success example (SearXNG returned fewer accepted results than the requested limit and reported
+an unresponsive provider):
 
 ```json
 {

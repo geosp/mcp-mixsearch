@@ -48,8 +48,8 @@ Compose deployment, and records live verification.
   `validate_rows`/`ProviderURLResolver`, resolve at most `limit + 10` ranked valid rows, move
   canonical `normalize_url`/duplicate merge from `fusion.py` to `row_validation.py`, truncate to
   limit, emit `SearXNG` outcome first (returned post-limit unique count) then unresponsive error rows
-  in SearXNG order, implement status precedence (`success`/`empty`/`partial`; all-invalid rows ->
-  `invalid_result`; valid-row resolution timeout -> `timeout`; zero rows+unresponsive -> partial),
+  in SearXNG order, implement status precedence (at-limit `success` with/without provider errors; below-limit
+  `success`/`partial` by provider errors; zero-raw `empty`/`partial` by errors; all-invalid -> `invalid_result`; resolution timeout -> `timeout`),
   `fallback=not_configured`, bounded endpoint retries (4xx/5xx observed status/retryability;
   malformed/redirect `unexpected_response` non-retryable; timeouts never retried), and close the
   SearXNG client in `aclose()` (R1, R3, R4; D1-D4, D6, D8). In the same change remove `engines.py`,
@@ -101,7 +101,7 @@ Compose deployment, and records live verification.
   `docs/demos/README.md` fields plus PR link, versions/digest, config findings and limitations. Write
   `docs/adrs/0006-searxng-sole-search-backend.md` superseding ADR-0001/0005 with retained rules,
   update ADR README, decision log, plan/AGENTS status and #35 disposition (R7; D9, D10). Verify:
-  checks pass, demo complete, ADR/status consistent, owner tags `v5.0.0` after merge, #35 stays open.
+  checks pass, focused live MCP status addendum recorded, ADR/docs consistent, owner tags `v5.0.0` after merge, #35 stays open.
 
 ## Rollout
 

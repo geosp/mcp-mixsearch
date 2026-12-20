@@ -513,6 +513,11 @@ async def test_tool_text_footer_and_provider_logs_correlate(caplog, guard):
     assert not result.is_error
     payload = result.structured_content
     text = result.content[0].text
+    assert payload["status"] == "success"
+    assert [(o["engine"], o["status"]) for o in payload["engine_outcomes"]] == [
+        ("SearXNG", "success"),
+        ("qwant", "error"),
+    ]
     assert f"Status: {payload['status']}" in text
     assert "Fallback: none (not_configured: no_fallback_engine)" in text
     assert "qwant" in text and "blocked" in text
@@ -558,6 +563,7 @@ async def test_malformed_urls_are_isolated_without_terminating_search(guard):
                 assert not response.is_error
                 payload = response.structured_content
                 assert [item["url"] for item in payload["results"]] == ["https://good.example/a"]
+                assert payload["status"] == "success"
                 assert payload["engine_outcomes"][0]["status"] == "success"
                 assert payload["engine_outcomes"][0]["result_count"] == 1
                 assert "intranet.internal" not in json.dumps(payload)

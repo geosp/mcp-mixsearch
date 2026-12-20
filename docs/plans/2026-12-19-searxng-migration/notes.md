@@ -40,15 +40,24 @@ Evidence and mechanics behind `plan.md`. The plan stays readable without this fi
 - `http error` (not `http protocol error`) -> `http_error`
 - `parsing error` / `protocol error` / `unexpected crash` -> `unexpected_response`
 - everything else -> `execution_failed`
-Top-level status uses existing rules: any error outcome plus any success/empty outcome -> `partial`;
-only success -> `success`; only empty -> `empty`; no success/empty -> `search_failed`
-(`all_engines_failed`). SearXNG aggregate outcome is named `SearXNG`, counts returned unique resolved rows after limit
+Aggregate status separates search fulfillment from upstream provider health, using the normalized
+requested limit and the final accepted result count after URL validation, resolution, canonical
+deduplication and truncation. The requested limit is an upper bound, not a guaranteed number of
+relevant results.
+- Accepted results at the normalized limit, with or without unresponsive providers -> `success`;
+  provider error outcomes remain in `engine_outcomes` after the `SearXNG` outcome.
+- Positive accepted results below the limit without unresponsive providers -> `success`.
+- Positive accepted results below the limit with unresponsive providers -> `partial`.
+- Zero raw result rows without unresponsive providers -> `empty` with an `empty` SearXNG outcome.
+- Zero raw result rows with unresponsive providers -> `partial` with zero results, `empty` SearXNG
+  outcome and provider error rows.
+- Raw rows exist but none accepted, endpoint failure, or valid rows whose resolution timed out with
+  none accepted -> `search_failed` (`all_engines_failed`) with existing precedence: all-invalid rows
+  map to SearXNG `error/invalid_result` even with unresponsive entries; resolution timeout with no
+  accepted rows maps to `error/timeout`; endpoint failures keep observed classification.
+SearXNG aggregate outcome is named `SearXNG`, counts returned unique resolved rows after limit
 (equal to `total_results` on success), and is emitted first; unresponsive-provider error rows follow
-in SearXNG order. Zero raw rows + unresponsive entries -> SearXNG `empty` + provider errors ->
-`partial` with zero results. Raw rows with no accepted rows -> SearXNG `error/invalid_result` and
-`search_failed` (even with unresponsive entries, because no success/empty outcome exists). Valid
-rows whose resolution times out with none accepted -> `error/timeout` and `search_failed`. Raw result rows with no accepted rows map to `error/invalid_result` (or
-`error/timeout` when resolution timed out with valid rows). Malformed `search_failed.details`
+in SearXNG order with `retryable=false` and `upstream_status=null`. Malformed `search_failed.details`
 fallback is `{engine:null,status:"not_configured",reason:"no_fallback_engine"}`.
 
 ## d3 · Filter mapping and result resolution

@@ -371,17 +371,17 @@ class WebSearchService:
             outcome = EngineOutcome(
                 SEARXNG_ENGINE_NAME, "primary", "error", 0, "invalid_result", False, None
             )
-        outcomes = [outcome] + unresponsive_outcomes(response.unresponsive_engines)
+        provider_outcomes = unresponsive_outcomes(response.unresponsive_engines)
+        outcomes = [outcome] + provider_outcomes
         succeeded = [o for o in outcomes if o.status in ("success", "empty")]
         if not succeeded:
             raise SearchExecutionError("all_engines_failed", outcomes, NO_FALLBACK, request_id)
-        failed = [o for o in outcomes if o.status in ("error", "timeout")]
-        if failed:
-            status: SearchStatus = "partial"
-        elif results:
-            status = "success"
+        if outcome.status == "empty":
+            status: SearchStatus = "partial" if provider_outcomes else "empty"
+        elif provider_outcomes and len(results) < filters.limit:
+            status = "partial"
         else:
-            status = "empty"
+            status = "success"
         if not results:
             logger.warning(
                 "Search completed with no results: status=%s request_id=%s", status, request_id

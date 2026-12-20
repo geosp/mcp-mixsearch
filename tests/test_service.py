@@ -59,6 +59,7 @@ async def test_success_passes_filters_and_preserves_order_and_provenance(guard):
     assert payload["results"][0]["published_date"] == "2026-01-02"
     assert payload["status"] == "success"
     assert payload["total_results"] == 2
+    assert payload["total_results"] < filters.limit
     assert payload["engine_outcomes"] == [
         {
             "engine": "SearXNG",
@@ -87,19 +88,34 @@ async def test_limit_and_result_count_post_limit(guard):
     assert len(payload["results"]) == 2
     assert payload["total_results"] == 2
     assert payload["engine_outcomes"][0]["result_count"] == 2
+    assert payload["status"] == "success"
 
 
-async def test_partial_with_unresponsive_providers(guard):
+@pytest.mark.parametrize(
+    ("searxng_results", "limit", "expected_status"),
+    [
+        ([result("Kept")], 1, "success"),
+        ([result("Kept")], 2, "partial"),
+        (
+            [result("Kept"), result("Duplicate", "https://example.com/a?utm_source=x")],
+            2,
+            "partial",
+        ),
+    ],
+)
+async def test_provider_error_status_depends_on_final_accepted_count(
+    guard, searxng_results, limit, expected_status
+):
     searxng = FakeSearxng(
-        [result("Kept")],
+        searxng_results,
         unresponsive=[("qwant", "access denied"), ("ddg", "too many requests")],
     )
     service = make_service(guard, searxng_client=searxng)
     try:
-        payload = await service.search_summaries("q", SearchFilters(limit=1))
+        payload = await service.search_summaries("q", SearchFilters(limit=limit))
     finally:
         await service.aclose()
-    assert payload["status"] == "partial"
+    assert payload["status"] == expected_status
     assert [r["title"] for r in payload["results"]] == ["Kept"]
     assert payload["engine_outcomes"] == [
         {

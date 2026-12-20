@@ -635,10 +635,10 @@ async def test_real_service_partial_success_for_full_and_summaries():
     try:
         async with Client(_app(service)) as client:
             full = await client.call_tool(
-                "full_web_search", {"query": "q", "limit": 1, "include_content": False}
+                "full_web_search", {"query": "q", "limit": 2, "include_content": False}
             )
             summaries = await client.call_tool(
-                "get_web_search_summaries", {"query": "q", "limit": 1}
+                "get_web_search_summaries", {"query": "q", "limit": 2}
             )
     finally:
         await service.aclose()

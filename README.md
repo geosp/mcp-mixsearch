@@ -9,9 +9,11 @@ backed by one configured [SearXNG](https://github.com/searxng/searxng) instance.
   aggregation/ranking/deduplication and provider health. MixSearch sends one JSON search request and
   preserves SearXNG's ranked order, upstream provider attribution and result limit
 - **Structured Diagnostics**: one aggregate `SearXNG` outcome plus compatible error outcomes for
-  SearXNG `unresponsive_engines`; `status` distinguishes `success`, `partial` (degraded upstream
-  providers), `empty` and `search_failed`; request IDs and retrieval timestamps are MixSearch-generated
-  and publication dates are passed through verbatim from SearXNG only when supplied
+  SearXNG `unresponsive_engines`; `status` separates requested-limit fulfillment from upstream
+  provider health (`success`, `partial`, `empty` and `search_failed`), so a full result set can be
+  `success` while provider error diagnostics are retained; request IDs and retrieval timestamps are
+  MixSearch-generated and publication dates are passed through verbatim from SearXNG only when
+  supplied
 - **Advanced Filtering**: source/category, recency/time-range, language and country-locale filters
   mapped to native SearXNG parameters (see [Filter behavior](#filter-behavior-and-upstream-differences))
 - **Full Content Extraction**: Main-content extraction with [trafilatura](https://trafilatura.readthedocs.io); JSON media types pretty-print as text, raw text/XML stays raw, binary content fails safely, and a shared headless Firefox is used only for unblocked client-rendered HTML shells (blocked/challenge pages are reported as `blocked` and never rendered)
@@ -145,14 +147,19 @@ HTTP status nor retryability. `fallback` is always the required
 failures keep observed HTTP status/retry classification with at most two non-timeout attempts;
 timeouts, malformed/redirect payloads and upstream provider rows are not retried.
 
-Status rules:
+Status rules use the normalized requested limit and the final accepted result count after URL
+validation, resolution, canonical deduplication and truncation (the limit is an upper bound, not a
+guarantee of relevant results):
 
-- `success`: accepted results returned (no unresponsive providers)
-- `partial`: results returned (or zero when SearXNG returned no raw rows) plus unresponsive-provider
-  error outcomes
+- `success`: accepted results returned without provider errors; accepted results reaching the
+  normalized requested limit even with unresponsive-provider error outcomes retained; or positive
+  below-limit results with no provider errors
+- `partial`: positive accepted results below the requested limit with unresponsive-provider error
+  outcomes, or zero raw result rows with unresponsive-provider error outcomes (results may be zero)
 - `empty`: SearXNG returned no raw result rows and no unresponsive providers
-- `search_failed` (`isError`): SearXNG endpoint timeout/HTTP/malformed failure, all rows rejected
-  (`invalid_result`) or valid-row resolution timeout with no accepted rows (`timeout`)
+- `search_failed` (`isError`): SearXNG endpoint timeout/HTTP/malformed failure, all returned rows
+  rejected as invalid/unsafe (`invalid_result`) or valid-row resolution timeout with no accepted rows
+  (`timeout`), keeping existing precedence even when provider errors are present
 - `result_count` for the `SearXNG` success outcome equals the number of returned unique resolved
   results after `limit` (equal to `total_results`)
 

@@ -43,8 +43,12 @@ sha/digest if you need to stay on 2.0.0.
    supplies neither HTTP status nor retryability. SearXNG endpoint failures keep the observed
    HTTP status and bounded two-attempt retry classification; delay is capped at the 5 s max retry
    delay and the remaining deadline; timeouts, malformed/redirect responses and upstream provider
-   rows are never retried. `status="partial"` can carry zero results when
-   SearXNG returns no raw rows plus unresponsive providers. All-invalid rows stay `search_failed`
+   rows are never retried. Aggregate `status` separates requested-limit fulfillment from provider
+   health: complete result sets (accepted count at the normalized limit) are `success` even when
+   unresponsive-provider error rows are retained; positive below-limit results are `partial` only
+   when provider errors are reported and `success` otherwise; zero raw rows are `partial` with
+   provider errors and `empty` otherwise. `status="partial"` can therefore carry zero results when
+   SearXNG returns no raw rows plus unresponsive providers. All-invalid rows still stay `search_failed`
    (`invalid_result`) even with unresponsive providers.
 4. **Filter mapping and behavior differ upstream.** `source` maps to SearXNG `categories` (`web` ->
    `general`), `recency_days` to `time_range` (`day/week/month/year`), and `language`/`country` to a

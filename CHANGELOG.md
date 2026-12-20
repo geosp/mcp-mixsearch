@@ -18,8 +18,11 @@ that changes behavior, configuration or tool output.
   `language`/`country` -> a normalized SearXNG `language` locale; upstream differences (no separate
   country parameter, engine-specific time/locale support) are documented. (#36)
 - `unresponsive_engines` entries map to compatible non-retryable `engine_outcomes` error rows after
-  the aggregate `SearXNG` primary outcome; `status` distinguishes `success`, `partial` (including
-  zero-result degraded responses), `empty` and `search_failed`. (#36)
+  the aggregate `SearXNG` primary outcome; aggregate `status` separates requested-limit fulfillment
+  from provider health: full-limit results are `success` even with provider errors (diagnostics
+  retained), below-limit results are `partial` only with provider errors, zero raw rows are `partial`
+  with provider errors and `empty` without, and endpoint/all-invalid/timeout failures keep
+  `search_failed` precedence. (#36)
 - Compose now runs a pinned private `searxng` service
   (`searxng/searxng:2026.12.19-d32e8c0b9@sha256:fef6fc765bbf465797b1aa22373b0f034ed2b92943f39ded6d91ab6a7704b84d`)
   with committed non-secret `docker/searxng/settings.yml`, JSON API enabled, `/healthz` healthcheck,

@@ -2,7 +2,7 @@
 title: Replace native search engines with SearXNG
 status: closed
 created: 2026-12-19
-updated: 2026-12-19
+updated: 2026-12-20
 risk: rigorous
 triggers: [architecture, public-contract, migration, security]
 design_review: { status: passed, rounds: 2, last: 2026-12-19 }
@@ -19,13 +19,13 @@ reciprocal rank fusion, and falls back to browser scraping. Issue #36's trial sh
 10/10 queries with usable results (~1 s; baseline 9/10 at 4.7 s) with no API keys while already
 owning provider integration, aggregation, ranking, deduplication and provider health. Replace the
 engine layer with one small async SearXNG client at `SEARXNG_BASE_URL`, map its results, filters,
-attribution and `unresponsive_engines` into the existing typed response contract, keep MCP Service
-Kit, discovery, authentication, extraction, URL safety and diagnostics, and remove the legacy
-DDGS/Brave/DuckDuckGo stack. Degraded upstreams become compatible non-retryable error outcomes, endpoint failures remain
-`search_failed`, and fallback is always `not_configured`; legacy config (including engine timeout)
-is replaced by `SEARXNG_BASE_URL` and `SEARXNG_TIMEOUT_SECONDS`. Add a minimal pinned private
-SearXNG Compose service (`SEARXNG_SECRET` from env). Main risks: changed filters, breaking
-deployment/config migration and SearXNG becoming the single search dependency.
+attribution and `unresponsive_engines` into the existing typed contract, keep MCP Service Kit,
+discovery, authentication, extraction, URL safety and diagnostics, and remove the legacy stack.
+Degraded responses keep provider error outcomes while aggregate `status` separates fulfillment
+from provider health (full-limit `success`; below-limit or zero-raw provider errors `partial`);
+endpoint failures stay `search_failed` and fallback is always `not_configured`. Legacy config is
+replaced by `SEARXNG_BASE_URL`/`SEARXNG_TIMEOUT_SECONDS`, plus a pinned private SearXNG Compose
+service (`SEARXNG_SECRET` from env). Risks: filters, deployment/config migration, single dependency.
 
 ## Why
 
@@ -70,7 +70,7 @@ parallel-engine RRF design; this migration replaces it and retires DDGS-specific
 - **Provider wrapper URL**: allowlisted provider redirect (DuckDuckGo `uddg`, Brave `/go/v1/`); handled by the guarded `ProviderURLResolver`.
 - **URL guard**: existing public http(s) policy in `url_safety.py` (`URLGuard`).
 - **Legacy search stack**: `engines.py`, `fusion.py` RRF, browser search engines, their config/dependencies/tests.
-- **Degraded response**: `status="partial"` with usable or zero results plus provider error rows.
+- **Degraded response**: `status="partial"` with positive below-limit accepted results or zero raw rows plus provider error rows.
 - **Trial provider set**: engines in issue #36's `settings.yml` (duckduckgo, bing, startpage, qwant, mojeek, yahoo, wikipedia, wikidata, arxiv, github, github code, hackernews, stackexchange, pypi, docker hub; ahmia/torch disabled); other inherited SearXNG defaults stay enabled.
 - **Shared helpers**: `row_validation.py` (row checks, canonical `normalize_url`, duplicate merge), `url_safety.py`, `extraction.py`/`browser.py`, `observability.py` (correlation/redaction), `block_markers.py` (extraction markers).
 - **Instructions**: `features/web_search/instructions*.md`, model-visible descriptions for `full_web_search`, `get_web_search_summaries`, `get_single_web_page_content` in dynamic/eager discovery; byte-budgeted.
@@ -96,10 +96,12 @@ Filters map to SearXNG params, with differences documented and malformed rows is
 
 ### R3 · Statuses and failure diagnostics stay honest
 
-Responses distinguish usable success, degraded upstreams, empty results and failed SearXNG requests.
-- **Given** results and no `unresponsive_engines`, **when** returned, **then** `status="success"`, the SearXNG outcome counts returned unique resolved rows (post-limit) and no error rows appear.
-- **Given** no raw result rows and no unresponsive engines, **when** returned, **then** `status="empty"` with an `empty` SearXNG outcome; **given** no raw rows and non-empty `unresponsive_engines`, **then** `status="partial"` with zero results, SearXNG `empty` outcome and provider error rows.
-- **Given** usable results and non-empty `unresponsive_engines`, **when** returned, **then** `status="partial"`, the SearXNG outcome is `success` with returned-row count, and each unresponsive provider is an error outcome after it in SearXNG order with mapped `error_code` (notes.md#d2), `retryable=false`, `upstream_status=null`.
+Responses separate search fulfillment from upstream provider health, distinguishing degraded
+below-limit/zero-raw results, empty results and failures. Accepted results are counted after URL
+validation, resolution, canonical deduplication and truncation to the normalized limit (an upper bound).
+- **Given** accepted results at the normalized requested limit, with or without `unresponsive_engines`, **when** returned, **then** `status="success"`, the `SearXNG` outcome is `success` counting returned unique resolved rows (post-limit), and any provider error rows follow it in `engine_outcomes` in SearXNG order with mapped `error_code` (notes.md#d2), `retryable=false`, `upstream_status=null`. `status="success"` may therefore coexist with upstream provider error outcomes when the requested result limit is fulfilled.
+- **Given** positive accepted results below the normalized requested limit and no `unresponsive_engines`, **when** returned, **then** `status="success"`, the `SearXNG` outcome is `success` with returned unique resolved rows (post-limit), and no error rows appear.
+- **Given** positive accepted results below the normalized requested limit and non-empty `unresponsive_engines`, **when** returned, **then** `status="partial"` with the same outcome diagnostics as above.
 - **Given** raw rows exist but none is accepted (malformed, rejected or unsafe), even with unresponsive engines, **when** returned, **then** SearXNG outcome is `error`/`invalid_result` (no success/empty outcome) and the tool returns `isError` `search_failed` with `details.reason="all_engines_failed"` and `details.engine_outcomes`.
 - **Given** valid rows existed, resolution timed out and none was accepted, **when** returned, **then** SearXNG outcome is `error`/`timeout` and the same `search_failed` envelope applies.
 - **Given** a SearXNG timeout, HTTP error, redirect (3xx), non-200 2xx or malformed JSON/object/`results`/`unresponsive_engines` field, **when** no usable outcome exists, **then** the client raises `SearchEngineUnexpectedResponseError` for malformed/redirect payloads with observed `upstream_status`, classification yields observed `error_code`/`upstream_status`, and the tool returns `isError` `search_failed` with `SearXNG` outcome (HTTP 4xx/5xx keep existing status/retryability classification; malformed/redirect are non-retryable `unexpected_response`).
@@ -155,7 +157,10 @@ Map reasons: captcha/access-denied -> `blocked`; too-many-requests -> `rate_limi
 parsing/protocol/crash -> `unexpected_response`; unknown/localized -> `execution_failed`.
 Unresponsive rows carry `retryable=false`, `upstream_status=null`; the `SearXNG` endpoint outcome keeps
 observed classification/status/retryability. Never expose raw reasons or invent counts/status;
-fallback is always `not_configured`. Rejected: new schema fields, raw reasons, claimed retryability.
+fallback is always `not_configured`. Aggregate status separates fulfillment from provider health:
+full-limit results are `success` even with provider errors; below-limit results are `success` without
+provider errors and `partial` with them; zero raw rows are `empty`/`partial` by provider errors.
+Rejected: new schema fields, raw reasons, claimed retryability.
 
 ### D3 · Map filters to native SearXNG parameters
 
@@ -280,4 +285,6 @@ until replacement behavior is verified.
 
 ## Decision log
 
-<!-- Empty until a post-approval change. -->
+| Date | Change | Reason |
+| --- | --- | --- |
+| 2026-12-20 | Refined R3/D2 aggregate status semantics: status separates requested-limit fulfillment from upstream provider health using the normalized requested limit and final accepted result count after validation/resolution/deduplication/truncation. At-limit results are `success` with or without provider error rows; positive below-limit results without provider errors are `success`, with provider errors `partial`; zero raw rows without provider errors are `empty`, with provider errors `partial`; endpoint, all-invalid (`invalid_result`) and resolution-timeout (`timeout`) failures keep existing `search_failed` precedence. Provider outcomes, attribution, error classes, retryability, `upstream_status`, ordering, `fallback=not_configured` and the response schema/enums stay unchanged. | Live 5.0.0 verification returned every requested result on 10/10 queries while SearXNG reported upstream provider errors; the original any-provider-error -> `partial` rule made adequate searches look degraded. Refinement recorded before the 5.0.0 release. |
