@@ -38,17 +38,14 @@ stacks duplicates work, dependencies and tests. Keeping the new response schema 
    and `upstream_status=null`; raw advice/reasons are never exposed and no provider status/count is
    invented. `fallback` is always `{engine: null, status: "not_configured", reason:
    "no_fallback_engine"}` in responses and `search_failed.details`.
-3. **Status semantics.** Aggregate status separates requested-limit fulfillment from upstream
-   provider health using the normalized requested limit and final accepted result count after URL
-   validation, resolution, canonical deduplication and truncation. At-limit results are `success`
-   with or without unresponsive-provider error rows retained in `engine_outcomes`; positive
-   below-limit results are `success` without provider errors and `partial` with provider errors; zero
-   raw rows are `empty` without provider errors and `partial` with provider errors; endpoint failures,
-   all-invalid rows (`invalid_result`) and valid-row resolution timeouts with no accepted rows
-   (`timeout`) keep `search_failed` (`all_engines_failed`) precedence; `no_applicable_engine` stays
-   in the schema but is not emitted by the shipped config. Endpoint retries remain at most two
-   non-timeout attempts with capped backoff/`Retry-After`; timeouts, redirects/malformed responses and
-   upstream provider rows are not retried.
+3. **Status semantics.** `success` (usable results, no unresponsive providers), `partial` (unresponsive
+   provider errors with usable or zero results; zero raw rows + unresponsive is `partial`), `empty`
+   (no raw rows and no unresponsive providers) and `search_failed` (`all_engines_failed` for endpoint
+   timeout/HTTP/malformed failures, all-invalid rows `invalid_result`, or valid-row resolution timeout
+   with no accepted rows `timeout`; `no_applicable_engine` stays in the schema but is not emitted by
+   the shipped config). Endpoint retries remain at most two non-timeout attempts with capped
+   backoff/`Retry-After`; timeouts, redirects/malformed responses and upstream provider rows are not
+   retried.
 4. **Filter mapping.** `source` -> SearXNG `categories` (`web` -> `general`), `recency_days` ->
    `time_range` (`day|week|month|year` buckets), and `language`/`country` -> normalized `language`
    locale (e.g. `fr-CA`, `ja-JP`; invalid values omitted). SearXNG has no separate country parameter

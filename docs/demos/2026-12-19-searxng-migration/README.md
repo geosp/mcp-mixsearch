@@ -65,6 +65,10 @@ docker port mcp-mixsearch
 
 ## Observations
 
+> Note: the status values in this original 2026-12-19 run predate the 2026-12-20 aggregate-status
+> refinement. See the Addendum below: at-limit results accompanied by upstream provider errors now
+> return `status="success"` with the provider error rows retained.
+
 - Compose built `mcp-mixsearch` 5.0.0 and started `searxng-mixsearch-check` (healthy) before
   `mcp-mixsearch-searxng-check`; `/healthz` returned `OK`; the SearXNG healthcheck drove
   `service_healthy`. No host port was published for SearXNG.
@@ -99,3 +103,72 @@ docker port mcp-mixsearch
   `partial` with non-retryable provider diagnostics rather than invented retry/status data.
   Filters follow SearXNG semantics: no separate country parameter, engine-dependent time/locale
   support, and client-side truncation to `limit` after validation/deduplication.
+
+## Addendum · 2026-12-20 aggregate status refinement live MCP verification
+
+- **Result:** pass
+- **Machine:** same host as the manual check above (16 vCPU AMD Ryzen 9 8945HS w/ Radeon 780M, Fedora Linux 44 Workstation, kernel `7.1.7-200.fc44.x86_64`)
+- **Versions:**
+  - Commit checked: `cc77f1e` (`feat/36-searxng-migration`, aggregate status refinement)
+  - `mcp-mixsearch` 5.0.0, `mcp-service-kit`, FastMCP, httpx and trafilatura as above
+  - SearXNG `docker.io/searxng/searxng:2026.12.19-d32e8c0b9@sha256:fef6fc765bbf465797b1aa22373b0f034ed2b92943f39ded6d91ab6a7704b84d`
+  - Docker 29.6.2, Docker Compose 5.3.1, uv 0.9.4
+- **Who ran it:** Kilo agent, delegated by the owner
+- **PR:** https://github.com/geosp/mcp-mixsearch/pull/38
+
+### Commands
+
+Isolated stack built from the refined working tree in a separate Compose project with overridden
+container names and host port `18080`; the pre-existing `mcp-mixsearch` service on host port `3002`
+and its `searxng` service were left untouched. `SEARXNG_SECRET` was generated locally and not
+recorded.
+
+```bash
+export MCP_HOST_PORT=18080
+export SEARXNG_SECRET=<local random value>
+cat > /tmp/kilo/searxng-status-override.yml <<'YAML'
+services:
+  mcp-mixsearch:
+    container_name: mcp-mixsearch-status-check
+  searxng:
+    container_name: searxng-status-check
+YAML
+docker compose -p mcp-mixsearch-status-check \
+  -f docker/mcp/docker-compose.yml \
+  -f /tmp/kilo/searxng-status-override.yml up --build -d --wait
+uv run python /tmp/kilo/status_live_check.py
+```
+
+The Python script used `fastmcp.Client("http://127.0.0.1:18080/mcp")` to call:
+
+- `get_web_search_summaries` with `{"query": "Python programming language", "limit": 3}`
+- `full_web_search` with `{"query": "Python programming language", "limit": 2, "include_content": false}`
+- `get_web_search_summaries` with `{"query": "world news", "source": "news", "recency_days": 7, "language": "en", "limit": 3}`
+
+Teardown and non-interference check:
+
+```bash
+SEARXNG_SECRET=<local random value> docker compose -p mcp-mixsearch-status-check \
+  -f docker/mcp/docker-compose.yml -f /tmp/kilo/searxng-status-override.yml down -v
+docker ps --format '{{.Names}}\t{{.Status}}\t{{.Ports}}'
+docker port mcp-mixsearch
+```
+
+### Observations
+
+- All three live MCP calls returned `isError=false`, `status="success"`, `total_results == limit`,
+  `request_id` present, and `fallback = {engine:null, status:"not_configured", reason:"no_fallback_engine"}`.
+- `get_web_search_summaries` (`Python programming language`, limit 3): 3 accepted results;
+  `engine_outcomes` kept the aggregate `SearXNG success result_count=3` first, followed by retained
+  provider error rows (`duckduckgo blocked`, `qwant blocked`, `startpage unexpected_response`,
+  `wikidata blocked`), all `retryable=false` and `upstream_status=null`.
+- `full_web_search` (`Python programming language`, limit 2, `include_content=false`): 2 accepted
+  results; `engine_outcomes` kept `SearXNG success result_count=2` first and the same retained provider
+  error rows.
+- News filter (`source=news`, `recency_days=7`, `language=en`, limit 3): 3 accepted results;
+  `engine_outcomes` kept `SearXNG success result_count=3` first and `reuters error http_error`
+  (`retryable=false`, `upstream_status=null`).
+- This confirms the refined semantics live: requested-limit fulfillment is `success` while upstream
+  provider errors remain visible in diagnostics. The pre-existing `mcp-mixsearch` container remained
+  up on host port `3002` (`3000/tcp -> 0.0.0.0:3002`) before, during and after the check; the isolated
+  project and containers were removed afterward.

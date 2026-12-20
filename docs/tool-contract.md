@@ -190,7 +190,7 @@ stay `url_not_allowed`; unexpected errors stay `internal_error`. Raw exception m
 exposed in provider output or logs; server-side diagnostics retain only the error code and exception
 class chain.
 
-Success example:
+Success example (`limit=2`, two accepted results, no provider errors):
 
 ```json
 {
@@ -252,8 +252,63 @@ Success example:
 }
 ```
 
-Partial-success example (SearXNG returned fewer accepted results than the requested limit and reported
-an unresponsive provider):
+Success example with retained upstream provider errors (`limit=1`, one accepted result; `status`
+stays `success` because the requested limit is fulfilled, while provider error diagnostics remain):
+
+```json
+{
+  "query": "model context protocol",
+  "results": [
+    {
+      "title": "Model Context Protocol",
+      "url": "https://modelcontextprotocol.io",
+      "description": "An open protocol for LLM context.",
+      "engines": [
+        "duckduckgo"
+      ],
+      "published_date": "2026-12-01",
+      "retrieved_at": "2026-12-17T07:00:00+00:00",
+      "full_content": null,
+      "content_preview": null,
+      "word_count": 0,
+      "fetch_status": "not_requested",
+      "error": null,
+      "error_code": null
+    }
+  ],
+  "total_results": 1,
+  "status": "success",
+  "engine_outcomes": [
+    {
+      "engine": "SearXNG",
+      "role": "primary",
+      "status": "success",
+      "result_count": 1,
+      "error_code": null,
+      "retryable": false,
+      "upstream_status": null
+    },
+    {
+      "engine": "qwant",
+      "role": "primary",
+      "status": "error",
+      "result_count": 0,
+      "error_code": "blocked",
+      "retryable": false,
+      "upstream_status": null
+    }
+  ],
+  "fallback": {
+    "engine": null,
+    "status": "not_configured",
+    "reason": "no_fallback_engine"
+  },
+  "request_id": "req-example"
+}
+```
+
+Partial-success example (`limit=2`, SearXNG returned one accepted result and reported an unresponsive
+provider):
 
 ```json
 {

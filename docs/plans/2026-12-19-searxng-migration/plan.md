@@ -21,11 +21,11 @@ owning provider integration, aggregation, ranking, deduplication and provider he
 engine layer with one small async SearXNG client at `SEARXNG_BASE_URL`, map its results, filters,
 attribution and `unresponsive_engines` into the existing typed contract, keep MCP Service Kit,
 discovery, authentication, extraction, URL safety and diagnostics, and remove the legacy stack.
-Degraded responses keep provider error outcomes while aggregate `status` separates fulfillment
-from provider health (full-limit `success`; below-limit or zero-raw provider errors `partial`);
-endpoint failures stay `search_failed` and fallback is always `not_configured`. Legacy config is
-replaced by `SEARXNG_BASE_URL`/`SEARXNG_TIMEOUT_SECONDS`, plus a pinned private SearXNG Compose
-service (`SEARXNG_SECRET` from env). Risks: filters, deployment/config migration, single dependency.
+Degraded responses keep provider errors while `status` separates fulfillment from provider
+health (full-limit `success`; below-limit `partial` only with errors, `success` without; zero raw
+`empty`/`partial` by errors); endpoint failures stay `search_failed`, fallback `not_configured`,
+and `SEARXNG_BASE_URL`/`SEARXNG_TIMEOUT_SECONDS` replace legacy config plus a pinned private
+SearXNG Compose service (`SEARXNG_SECRET` from env). Risks: filters, migration, single dependency.
 
 ## Why
 
@@ -287,4 +287,4 @@ until replacement behavior is verified.
 
 | Date | Change | Reason |
 | --- | --- | --- |
-| 2026-12-20 | Refined R3/D2 aggregate status semantics: status separates requested-limit fulfillment from upstream provider health using the normalized requested limit and final accepted result count after validation/resolution/deduplication/truncation. At-limit results are `success` with or without provider error rows; positive below-limit results without provider errors are `success`, with provider errors `partial`; zero raw rows without provider errors are `empty`, with provider errors `partial`; endpoint, all-invalid (`invalid_result`) and resolution-timeout (`timeout`) failures keep existing `search_failed` precedence. Provider outcomes, attribution, error classes, retryability, `upstream_status`, ordering, `fallback=not_configured` and the response schema/enums stay unchanged. | Live 5.0.0 verification returned every requested result on 10/10 queries while SearXNG reported upstream provider errors; the original any-provider-error -> `partial` rule made adequate searches look degraded. Refinement recorded before the 5.0.0 release. |
+| 2026-12-20 | Refined R3/D2 aggregate status semantics: status separates requested-limit fulfillment from upstream provider health using the normalized requested limit and final accepted result count after validation/resolution/deduplication/truncation. At-limit results are `success` with or without provider error rows; positive below-limit results without provider errors are `success`, with provider errors `partial`; zero raw rows without provider errors are `empty`, with provider errors `partial`; endpoint, all-invalid (`invalid_result`) and resolution-timeout (`timeout`) failures keep existing `search_failed` precedence. Provider outcomes, attribution, error classes, retryability, `upstream_status`, ordering, `fallback=not_configured` and the response schema/enums stay unchanged; ADR-0007 records the refinement and supersedes ADR-0006's status clause. | Live 5.0.0 verification returned every requested result on 10/10 queries while SearXNG reported upstream provider errors; the original any-provider-error -> `partial` rule made adequate searches look degraded. Refinement recorded before the 5.0.0 release. |

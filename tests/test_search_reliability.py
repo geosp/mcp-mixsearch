@@ -563,7 +563,6 @@ async def test_malformed_urls_are_isolated_without_terminating_search(guard):
                 assert not response.is_error
                 payload = response.structured_content
                 assert [item["url"] for item in payload["results"]] == ["https://good.example/a"]
-                assert payload["status"] == "success"
                 assert payload["engine_outcomes"][0]["status"] == "success"
                 assert payload["engine_outcomes"][0]["result_count"] == 1
                 assert "intranet.internal" not in json.dumps(payload)

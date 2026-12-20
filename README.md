@@ -151,9 +151,8 @@ Status rules use the normalized requested limit and the final accepted result co
 validation, resolution, canonical deduplication and truncation (the limit is an upper bound, not a
 guarantee of relevant results):
 
-- `success`: accepted results returned without provider errors; accepted results reaching the
-  normalized requested limit even with unresponsive-provider error outcomes retained; or positive
-  below-limit results with no provider errors
+- `success`: accepted results reaching the normalized requested limit, even with unresponsive-provider
+  error outcomes retained, or positive below-limit results with no provider errors
 - `partial`: positive accepted results below the requested limit with unresponsive-provider error
   outcomes, or zero raw result rows with unresponsive-provider error outcomes (results may be zero)
 - `empty`: SearXNG returned no raw result rows and no unresponsive providers

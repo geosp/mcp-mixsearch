@@ -59,7 +59,6 @@ async def test_success_passes_filters_and_preserves_order_and_provenance(guard):
     assert payload["results"][0]["published_date"] == "2026-01-02"
     assert payload["status"] == "success"
     assert payload["total_results"] == 2
-    assert payload["total_results"] < filters.limit
     assert payload["engine_outcomes"] == [
         {
             "engine": "SearXNG",

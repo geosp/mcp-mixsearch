@@ -118,3 +118,18 @@ Phase 01 closed: checks pass on `ffc8f62` (`ffc8f62` plus final docs commit for 
 
 ## 2026-12-19 · ADR review
 Reviewed ADRs in force after this plan: ADR-0002 (Docker image holds the app), ADR-0003 (structured search failure contract), ADR-0006 (SearXNG is the sole search backend; supersedes ADR-0001 and ADR-0005). Created ADR-0006 during plan execution (D9); no additional ADR was needed at close.
+
+## 2026-12-20 · impl-review · phase 01 · focused status refinement · passed
+Diff base: `b67443a` · commit reviewed: `cc77f1e` (focused post-approval re-check after the R3/D2 decision-log refinement; one lens per `docs/reviews/README.md`) · report: `docs/reviews/2026-12-19-searxng-migration/raw/impl-review-status-refinement-contract.md`
+Reviewer: contract ✅ (1 Major, 1 Minor, 4 Nits; no Blockers)
+
+| ID | Sev | Lens | Finding | Resolution |
+| --- | --- | --- | --- | --- |
+| M1 | Major | contract | Focused live MCP status addendum missing and the existing demo's at-limit `partial` observations contradicted refined R3/D2 | fixed: focused isolated live MCP check recorded in `docs/demos/2026-12-19-searxng-migration/README.md` addendum (3/3 at-limit calls `success` with provider error rows retained); original observations annotated as pre-refinement; teardown verified |
+| m1 | Minor | contract | Accepted ADR-0006 edited in place | fixed: ADR-0006 restored; ADR-0007 created with refined status semantics and `supersedes: [ADR-0006]`; ADR README updated |
+| N1 | Nit | contract | Duplicate `success` clause in README status rules | fixed: README success rule tightened |
+| N2 | Nit | contract | Added assertions repeated shared success path protection | fixed: removed the duplicate reliability assertion and trivial `test_service` precondition |
+| N3 | Nit | contract | Plan summary omitted below-limit-without-provider-errors `success` | fixed: summary now states below-limit `partial` only with provider errors and `success` without |
+| N4 | Nit | contract | Partial example did not state requested limit; no success example with provider errors | fixed: tool-contract example headings state limits and a success-with-retained-provider-errors example was added; contract example tests pass |
+
+Result: reviewer completed; M1 and m1 fixed; no Blocker or Major left open.
