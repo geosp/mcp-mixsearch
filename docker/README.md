@@ -1,9 +1,12 @@
 # MCP MixSearch Docker Setup
 
-This directory contains Docker Compose configurations to run the MCP MixSearch server over streamable HTTP.
+This directory contains Docker Compose configurations to run the MCP MixSearch server over streamable HTTP
+together with its pinned, private SearXNG search backend.
 
-The image holds the app: it is installed at build time from `uv.lock`, with Firefox from the locked
-Playwright version, so an image tag pins the code it runs and startup downloads nothing.
+The MixSearch image holds the app: it is installed at build time from `uv.lock`, with Firefox from the
+locked Playwright version, so an image tag pins the code it runs and startup downloads nothing.
+SearXNG runs from the pinned `searxng/searxng:2026.12.19-d32e8c0b9@sha256:...` image with committed
+non-secret settings in `docker/searxng/settings.yml`.
 
 ### Available Setups
 
@@ -23,8 +26,12 @@ Playwright version, so an image tag pins the code it runs and startup downloads 
 
 ```bash
 cd docker/mcp
-docker-compose up --build -d
+SEARXNG_SECRET="$(openssl rand -hex 32)" docker compose up --build -d
 ```
+
+Compose interpolates `SEARXNG_SECRET` for every command; export/generate it before `up`, `config`,
+`logs` or `down`. SearXNG is private to the Compose network (no published host port); MixSearch
+connects to `http://searxng:8080` and waits for the SearXNG `/healthz` healthcheck.
 
 ### Production Mode (Uses published images)
 
@@ -32,25 +39,25 @@ Production setups run the published image from GHCR as it is: the app is already
 
 ```bash
 cd docker/prod
-docker-compose up -d
+SEARXNG_SECRET="$(openssl rand -hex 32)" docker compose up -d
 ```
 
 ### Check Status
 ```bash
 # Development
-cd docker/mcp && docker-compose logs -f mcp-mixsearch
+cd docker/mcp && docker compose logs -f mcp-mixsearch
 
 # Production
-cd docker/prod && docker-compose logs -f mcp-mixsearch
+cd docker/prod && docker compose logs -f mcp-mixsearch
 ```
 
 ### Stop Services
 ```bash
 # Development
-cd docker/mcp && docker-compose down
+cd docker/mcp && docker compose down
 
 # Production
-cd docker/prod && docker-compose down
+cd docker/prod && docker compose down
 ```
 
 ## Configuration
@@ -68,28 +75,51 @@ The service is configured to:
 This setup uses pre-built images from GitHub Container Registry for faster deployment.
 
 #### MCP Mode (prod/docker-compose.yml)
-The service is configured to:
-- Use published image: `ghcr.io/geosp/mcp-mixsearch:main`
-- Expose port 3000 for MCP communication
-- Run in streamable HTTP mode (the image sets `MCP_TRANSPORT=http`) without auth (`MCP_AUTH_ENABLED=false`)
-- No source code mounting required
+The `mcp-mixsearch` service uses the published image (`ghcr.io/geosp/mcp-mixsearch:main` by default),
+exposes port 3000 (`MCP_HOST_PORT`), runs the image's HTTP mode without auth (`MCP_AUTH_ENABLED=false`),
+sets `SEARXNG_BASE_URL=http://searxng:8080` and depends on the healthy `searxng` service. No source
+code mounting is required.
+
+### SearXNG Service (both setups)
+- Image pinned to `searxng/searxng:2026.12.19-d32e8c0b9` digest
+  `sha256:fef6fc765bbf465797b1aa22373b0f034ed2b92943f39ded6d91ab6a7704b84d`
+- Private by default (no published port; internal `expose: 8080`)
+- Settings mounted read-only as a single file: `../searxng/settings.yml:/etc/searxng/settings.yml:ro`
+  (no directory bind mount, so the host checkout is never chowned)
+- JSON API enabled; limiter/public_instance/image_proxy off; trial provider set with
+  `startpage`, `mojeek` and `github code` marked `inactive: false`
+- `SEARXNG_SECRET` required from the environment (never committed); Compose refuses to start without it
+- Healthcheck calls `http://127.0.0.1:8080/healthz`; MixSearch waits for `service_healthy`
+- Runs the image's Granian server with its verified default worker settings; `UWSGI_*` variables are not
+  used; capabilities are dropped except `CHOWN`, `SETGID`, `SETUID`; json-file logs are capped at
+  10m x 3; no Valkey/Redis is required
 
 ## Development
 
 The image holds a copy of the code, so rebuild it to pick up changes:
 
 ```bash
-cd docker/mcp && docker-compose up --build -d
+cd docker/mcp && docker compose up --build -d
 ```
 
-For quick edit-and-run loops, run the server on the host instead: `uv run mcp-mixsearch --mode http --no-auth`.
+For quick edit-and-run loops, run the server on the host instead: `uv run mcp-mixsearch --mode http --no-auth` after exporting `SEARXNG_BASE_URL` for an independently running SearXNG (default `http://localhost:8080`).
 
 ## Troubleshooting
 
 - If you encounter permission issues, ensure Docker is running and you have proper permissions
+- **SearXNG secret missing**: Compose reports `set SEARXNG_SECRET to a long random value`; export/generate
+  `SEARXNG_SECRET` before any Compose command
+- **SearXNG unhealthy/search_failed**: check `docker compose logs searxng` and
+  `docker compose exec searxng python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/healthz').read())"`;
+  MixSearch's `/health` stays a liveness check and search tools return structured `search_failed`
+  diagnostics until SearXNG recovers
+- **SearXNG settings**: edit [`searxng/settings.yml`](searxng/settings.yml) (committed, mode 644, not
+  world-writable); it is mounted read-only as a single file, so container ownership checks do not
+  chown the checkout. Effective inherited engine defaults can be inspected with
+  `docker compose exec searxng python -c ...` or the `/config` UI/API when needed
 - **Port 3000 already allocated**: another container or process uses the host port. Pick another one with `MCP_HOST_PORT`, e.g. `MCP_HOST_PORT=3002 docker compose up -d`, and point clients at `http://localhost:3002/mcp`
 - The compose files set `name: mcp-mixsearch`, so this project doesn't share the default `mcp`/`prod` project name with other compose projects (which would show their containers as "orphans")
-- Check the logs with `docker-compose logs mcp-mixsearch` for detailed error messages
+- Check the logs with `docker compose logs mcp-mixsearch` and `docker compose logs searxng` for detailed error messages (with `SEARXNG_SECRET` exported)
 - **Endpoints**: `/mcp` for the MCP protocol and `/health` for health checks. There is no REST API
 - **Auth**: The server has no auth provider, so with `MCP_AUTH_ENABLED` unset or `true` it refuses to start; keep `MCP_AUTH_ENABLED=false` and put an authenticating gateway in front if needed
 - **Passing options**: the image's entrypoint is `mcp-mixsearch`, so a compose `command` holds only server options, for example `command: ["--port", "3001"]`. The server stays in HTTP mode. Older compose files with `command: ["mcp-mixsearch@git+…", …]` no longer work: remove that line
@@ -97,10 +127,18 @@ For quick edit-and-run loops, run the server on the host instead: `uv run mcp-mi
 
 ## Environment Variables
 
-You can add environment variables in the `docker-compose.yml` files under the `environment` section if needed for configuration.
+Compose reads variables from the shell or an untracked `.env` in the compose directory.
 
+- `SEARXNG_SECRET` (required): long random secret for SearXNG; pass it via the environment (for example
+  `SEARXNG_SECRET="$(openssl rand -hex 32)" docker compose up -d`)
+- `MCP_HOST_PORT`: host port for the MCP HTTP endpoint (default `3000`)
 - `MCP_AUTH_ENABLED=false`: Serves HTTP without auth (required, since the server has no auth provider)
-- `MCP_TRANSPORT`, `MCP_HOST`, `MCP_PORT`: Transport and bind address. The image sets `MCP_TRANSPORT=http`; the server binds `0.0.0.0:3000` by default
+- `SEARXNG_BASE_URL`: MixSearch's SearXNG endpoint (`http://searxng:8080` inside Compose; set an
+  independent instance URL when running MixSearch on the host, default `http://localhost:8080`)
+- `SEARXNG_TIMEOUT_SECONDS`: SearXNG request deadline including bounded retries (default `15`)
+- `MCP_TRANSPORT`, `MCP_HOST`, `MCP_PORT`: Transport and bind address. The image sets `MCP_TRANSPORT=http`; the server binds `0.0.0.0:3000`
+- Host runs of MixSearch need an independently deployed SearXNG with JSON enabled, or the compose SearXNG
+  published on a port through a local override; the committed Compose keeps SearXNG private by default
 
 ## Advanced: LXC Environment Setup
 
@@ -122,6 +160,7 @@ lxc.mount.auto = proc:rw sys:rw
 Use `sudo` with podman-compose commands:
 
 ```bash
+# Export SEARXNG_SECRET in the shell first (Compose interpolation requires it)
 # Development mode
 sudo podman-compose up --build -d
 sudo podman-compose logs -f mcp-mixsearch

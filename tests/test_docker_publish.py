@@ -93,3 +93,56 @@ def test_compose_files_run_the_image_as_built(path):
     assert "command" not in service
     assert "volumes" not in service
     assert "working_dir" not in service
+
+
+SEARXNG_DIGEST = (
+    "docker.io/searxng/searxng:2026.12.19-d32e8c0b9"
+    "@sha256:fef6fc765bbf465797b1aa22373b0f034ed2b92943f39ded6d91ab6a7704b84d"
+)
+
+
+@pytest.mark.parametrize(
+    "path", ["docker/prod/docker-compose.yml", "docker/mcp/docker-compose.yml"]
+)
+def test_compose_deploys_pinned_private_searxng(path):
+    compose = yaml.safe_load((ROOT / path).read_text())
+    services = compose["services"]
+    mixed = services["mcp-mixsearch"]
+    searxng = services["searxng"]
+    assert "ports" not in searxng
+    assert "8080" in [str(port) for port in searxng.get("expose", [])]
+    assert searxng["image"] == SEARXNG_DIGEST
+    environment = searxng["environment"]
+    assert any("SEARXNG_SECRET=${SEARXNG_SECRET:?" in item for item in environment)
+    assert "SEARXNG_BASE_URL=http://searxng:8080/" in environment
+    assert "SEARXNG_BASE_URL=http://searxng:8080" in mixed["environment"]
+    assert mixed["depends_on"]["searxng"]["condition"] == "service_healthy"
+    assert searxng["volumes"] == ["../searxng/settings.yml:/etc/searxng/settings.yml:ro"]
+    assert searxng["cap_drop"] == ["ALL"]
+    assert set(searxng["cap_add"]) == {"CHOWN", "SETGID", "SETUID"}
+    assert "/healthz" in " ".join(searxng["healthcheck"]["test"])
+    assert searxng["logging"]["driver"] == "json-file"
+    assert searxng["logging"]["options"] == {"max-size": "10m", "max-file": "3"}
+    assert not (set(services) & {"valkey", "redis"})
+    assert "volumes" not in compose
+
+
+def test_searxng_settings_enable_json_and_effective_trial_engines():
+    import stat
+
+    settings_path = ROOT / "docker" / "searxng" / "settings.yml"
+    settings = yaml.safe_load(settings_path.read_text())
+    assert settings["use_default_settings"] is True
+    assert "json" in settings["search"]["formats"]
+    assert settings["server"]["limiter"] is False
+    assert settings["server"]["public_instance"] is False
+    assert "secret_key" not in settings["server"]
+    assert settings["general"]["contact_url"].startswith("mailto:")
+    engines = {item["name"]: item for item in settings["engines"]}
+    for name in ("startpage", "mojeek", "github code"):
+        assert engines[name]["disabled"] is False
+        assert engines[name]["inactive"] is False
+    assert engines["ahmia"]["disabled"] is True
+    assert engines["torch"]["disabled"] is True
+    assert not (stat.S_IMODE(settings_path.stat().st_mode) & 0o002)
+    assert not (stat.S_IMODE(settings_path.parent.stat().st_mode) & 0o002)
