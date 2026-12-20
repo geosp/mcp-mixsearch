@@ -7,6 +7,52 @@ that changes behavior, configuration or tool output.
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-19
+
+### Added
+
+- SearXNG is the sole search backend via a small async JSON client configured by
+  `SEARXNG_BASE_URL` and `SEARXNG_TIMEOUT_SECONDS`; SearXNG owns provider integrations, aggregation,
+  ranking, deduplication and provider health. (#36)
+- Native filter mapping: `source` -> SearXNG `categories`, `recency_days` -> `time_range`, and
+  `language`/`country` -> a normalized SearXNG `language` locale; upstream differences (no separate
+  country parameter, engine-specific time/locale support) are documented. (#36)
+- `unresponsive_engines` entries map to compatible non-retryable `engine_outcomes` error rows after
+  the aggregate `SearXNG` primary outcome; `status` distinguishes `success`, `partial` (including
+  zero-result degraded responses), `empty` and `search_failed`. (#36)
+- Compose now runs a pinned private `searxng` service
+  (`searxng/searxng:2026.12.19-d32e8c0b9@sha256:fef6fc765bbf465797b1aa22373b0f034ed2b92943f39ded6d91ab6a7704b84d`)
+  with committed non-secret `docker/searxng/settings.yml`, JSON API enabled, `/healthz` healthcheck,
+  `SEARXNG_SECRET` required from the environment, read-only single-file settings mount and no host
+  port; MixSearch uses `SEARXNG_BASE_URL=http://searxng:8080`. (#36)
+
+### Changed
+
+- **Breaking (deployment/config):** removed `BRAVE_API_KEY`, `DDGS_BACKEND` and
+  `ENGINE_TIMEOUT_SECONDS`; configure `SEARXNG_BASE_URL` (default `http://localhost:8080`) and
+  optional `SEARXNG_TIMEOUT_SECONDS` (default 15 s). Operators must deploy SearXNG with the JSON API
+  enabled; host runs need an independently running SearXNG or explicit endpoint. (#36)
+- **Behavior:** `fallback` is always
+  `{engine: null, status: "not_configured", reason: "no_fallback_engine"}`; `engine_outcomes` uses
+  `SearXNG` plus unresponsive provider names; `result_count` for the SearXNG success outcome is the
+  returned unique resolved row count after `limit` (equal to `total_results`); unresponsive provider
+  rows are `retryable=false` with `upstream_status=null`; SearXNG endpoint failures keep observed
+  HTTP status/retryability with at most two non-timeout attempts. Tool names, arguments, output
+  schema fields/enums and discovery remain unchanged. (#36)
+- Search results preserve SearXNG order, provider attribution and verbatim `publishedDate`/`pubdate`
+  dates; canonical duplicate merge and URL validation/resolution stay in MixSearch, with URL guard
+  and content extraction unchanged. (#36)
+- Tool instructions and documentation now describe SearXNG provenance and parameters without
+  increasing instruction payload; version bumped to **5.0.0** (Service Kit remains `v0.4.1`). (#36)
+
+### Removed
+
+- Direct Brave API, DDGS, DuckDuckGo HTML and Brave browser search engines, the `ddgs` dependency,
+  reciprocal rank fusion and browser search fallback, search-only blocked-page selectors, legacy
+  search configuration and their exclusive tests. (#36)
+- Issue #35's DDGS-specific fixes are superseded by this migration; issue #35 remains open until
+  replacement behavior is verified. (#36)
+
 ## [4.0.0] - 2026-12-18
 
 ### Added
@@ -180,7 +226,8 @@ The version in `pyproject.toml` before the first tagged release. It was never ta
   JavaScript.
 - Only public http(s) URLs are fetched.
 
-[Unreleased]: https://github.com/geosp/mcp-mixsearch/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/geosp/mcp-mixsearch/compare/v4.0.0...HEAD
+[5.0.0]: https://github.com/geosp/mcp-mixsearch/compare/v4.0.0...v5.0.0
 [3.0.0]: https://github.com/geosp/mcp-mixsearch/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/geosp/mcp-mixsearch/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/geosp/mcp-mixsearch/releases/tag/v1.1.0

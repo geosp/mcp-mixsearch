@@ -1,24 +1,51 @@
 # MCP MixSearch
 
-A comprehensive Model Context Protocol (MCP) server for advanced web search functionality that merges results from several search engines.
+A Model Context Protocol (MCP) server for web search with structured results and content extraction,
+backed by one configured [SearXNG](https://github.com/searxng/searxng) instance.
 
 ## Features
 
-- **Multi-Engine Search**: Queries the official Brave Search API (with a key), the DDGS metasearch library and DuckDuckGo in parallel and merges their results, with a browser-scraping fallback
-- **Advanced Filtering**: Time-based, geographic, language, and content type filtering
+- **SearXNG Search Backend**: SearXNG owns provider integrations, multi-engine execution, result
+  aggregation/ranking/deduplication and provider health. MixSearch sends one JSON search request and
+  preserves SearXNG's ranked order, upstream provider attribution and result limit
+- **Structured Diagnostics**: one aggregate `SearXNG` outcome plus compatible error outcomes for
+  SearXNG `unresponsive_engines`; `status` distinguishes `success`, `partial` (degraded upstream
+  providers), `empty` and `search_failed`; request IDs and retrieval timestamps are MixSearch-generated
+  and publication dates are passed through verbatim from SearXNG only when supplied
+- **Advanced Filtering**: source/category, recency/time-range, language and country-locale filters
+  mapped to native SearXNG parameters (see [Filter behavior](#filter-behavior-and-upstream-differences))
 - **Full Content Extraction**: Main-content extraction with [trafilatura](https://trafilatura.readthedocs.io); JSON media types pretty-print as text, raw text/XML stays raw, binary content fails safely, and a shared headless Firefox is used only for unblocked client-rendered HTML shells (blocked/challenge pages are reported as `blocked` and never rendered)
-- **Safe Fetching**: Only public http(s) URLs are fetched (see [Security](#security))
+- **Safe Fetching**: Only public http(s) result/extraction URLs are fetched (see [Security](#security));
+  result URLs (including provider-wrapper URLs) pass through the existing guarded resolver
 - **Two Transports**: MCP over stdio or streamable HTTP, built on [mcp-service-kit](https://github.com/geosp/mcp-service-kit)
-- **Structured Results**: typed `outputSchema`/`structuredContent` with explicit `success`/`partial`/`empty` status, per-engine diagnostics (`error_code`, `retryable`, `upstream_status`), explicit `fallback` decisions, `request_id`, schema-enforced extraction states including `blocked`, content-type-aware JSON/text/XML/HTML routing, and diagnostics footers/error text visible to text-only hosts. See [docs/tool-contract.md](docs/tool-contract.md) and [docs/compatibility.md](docs/compatibility.md)
-- **Graceful Fallbacks**: A failing or slow engine is recorded as an `error`/`timeout` outcome and skipped; browser-based search fills in when too few results come back. When no applicable engine succeeds, search tools return a structured `search_failed` error with `details.reason` and `engine_outcomes`
+- **Structured Results**: typed `outputSchema`/`structuredContent` with explicit status, outcome
+  diagnostics (`error_code`, `retryable`, `upstream_status`), required `fallback`, `request_id`,
+  schema-enforced extraction states including `blocked`, content-type-aware routing, and diagnostics
+  footers/error text visible to text-only hosts. See [docs/tool-contract.md](docs/tool-contract.md)
+  and [docs/compatibility.md](docs/compatibility.md)
 
 ## Quick Start
 
-### Install and Run
+SearXNG must be running and its JSON API enabled. Docker Compose starts both services for you.
+
+### Docker Compose (recommended)
 
 ```bash
-# Install
+# In docker/mcp (builds locally) or docker/prod (published image)
+cd docker/mcp
+SEARXNG_SECRET="$(openssl rand -hex 32)" docker compose up --build -d
+```
+
+MixSearch connects internally to `http://searxng:8080`; SearXNG publishes no host port. Set
+`MCP_HOST_PORT` (default `3000`) to change the MCP host port. See [docker/README.md](docker/README.md).
+
+### Host Install and Run
+
+```bash
 uv sync
+
+# Start an independently deployed SearXNG with JSON enabled, or point at one:
+export SEARXNG_BASE_URL=http://localhost:8080
 
 # Run in MCP stdio mode (default)
 uv run mcp-mixsearch
@@ -30,6 +57,8 @@ uv run mcp-mixsearch --mode http --no-auth
 ## Configuration
 
 Set environment variables in a `.env` file or export them. CLI flags take precedence over `.env`.
+The legacy `BRAVE_API_KEY`, `DDGS_BACKEND` and `ENGINE_TIMEOUT_SECONDS` variables are removed and
+ignored; see [Migration from legacy DDGS configuration](#migration-from-legacy-ddgs-configuration).
 
 ```env
 # Server Configuration (mcp-service-kit)
@@ -39,13 +68,17 @@ MCP_PORT=3000           # (--port)
 MCP_AUTH_ENABLED=false  # (--no-auth)
 
 # Web Search Configuration
-BRAVE_API_KEY=your_brave_api_key_here  # optional: enables the Brave Search API engine
-MAX_CONTENT_LENGTH=500000              # default per-page content limit (characters)
-MAX_CONCURRENT_REQUESTS=5              # concurrent page extractions
-DDGS_BACKEND=auto                      # ddgs backend(s), e.g. auto or duckduckgo,bing
-ENGINE_TIMEOUT_SECONDS=10              # per-engine timeout for the engines queried in parallel
-ALLOW_PRIVATE_URLS=false               # true allows private/loopback URLs (trusted networks only)
+SEARXNG_BASE_URL=http://localhost:8080  # trusted SearXNG base URL (Compose uses http://searxng:8080)
+SEARXNG_TIMEOUT_SECONDS=15              # SearXNG request deadline including bounded retries
+MAX_CONTENT_LENGTH=500000               # default per-page content limit (characters)
+MAX_CONCURRENT_REQUESTS=5               # concurrent page extractions
+ALLOW_PRIVATE_URLS=false                # true allows private/loopback URLs for extraction (trusted networks only)
 ```
+
+`SEARXNG_BASE_URL` must be an http/https base URL without credentials, query or fragment; trailing
+slashes are trimmed and an optional path prefix is retained. `SEARXNG_TIMEOUT_SECONDS` must be > 0.
+The endpoint is trusted infrastructure, so the SearXNG client does not follow redirects and does not
+use the extraction URL guard; result URLs still do.
 
 ## Running Modes
 
@@ -71,72 +104,95 @@ reachable by others.
 
 In HTTP mode the server runs on `http://localhost:3000` with:
 - MCP endpoint: `http://localhost:3000/mcp`
-- Health check: `http://localhost:3000/health`
+- Health check (liveness): `http://localhost:3000/health`
+
+Search remains a separate call dependency: if SearXNG is unavailable, search tools return a
+structured `search_failed` error with `details.request_id` and `engine_outcomes`; extraction tools
+are unaffected.
 
 Run `uv run mcp-mixsearch --help` for all options, including `--log-level`.
 
 ## Available Tools
 
 1. **full_web_search**
-   - Comprehensive web search with content extraction
-   - Results merged from several engines, each listing the engines that returned it
-   - **Advanced filtering**: time, language, geographic, content type filters
+   - SearXNG search with content extraction
+   - Results preserve SearXNG ranked order and list upstream providers on each result's `Engines:` line
+   - **Advanced filtering**: time, language/locale, content type filters
    - Args: query, limit (1-10), include_content, max_content_length, top_n, recency_days, source, language, country
 
 2. **get_web_search_summaries**
    - Lightweight search returning only summaries
-   - Same advanced filtering capabilities as full_web_search
+   - Same filtering capabilities as full_web_search
    - Args: query, limit (1-10), top_n, recency_days, source, language, country
 
 3. **get_single_web_page_content**
    - Extract content from a specific URL
    - Args: url, max_content_length
 
-## Advanced Search Features
+## Search behavior and diagnostics
 
-### Multi-Engine Architecture
-The cheap engines are queried in parallel, each with its own timeout (`ENGINE_TIMEOUT_SECONDS`,
-10 s by default). Each configured engine attempt is reported in `engine_outcomes`; an engine that fails, times out, or does not support the source is not counted as a successful search, and a search with any applicable failure is `partial` (all successful with no matches is `empty`). Scraping engines distinguish genuine no-match pages from anti-bot/blocked, malformed or unrecognized pages, which are recorded as engine errors rather than legitimate empty results. See [docs/tool-contract.md](docs/tool-contract.md) for the full wire contract:
+SearXNG performs the multi-provider search and ranking. MixSearch validates result rows, resolves
+their URLs through the URL guard and provider-wrapper resolver, merges canonical duplicates in
+first-occurrence order (preserving `engines`, first non-empty title, longest description and first
+supplied `published_date`), and applies the requested `limit`.
 
-- **Brave Search API** (`BraveAPI`): only when `BRAVE_API_KEY` is set (web and news)
-- **DDGS**: metasearch library, `backend` from `DDGS_BACKEND` (`auto` by default)
-- **DuckDuckGo (HTML)** (`DuckDuckGo`): scrapes the DuckDuckGo HTML results page (web only)
+`engine_outcomes` contains the aggregate `SearXNG` primary outcome first, followed by one non-retryable
+`error` outcome per SearXNG `unresponsive_engines` entry in SearXNG order. Free-text upstream reasons
+are mapped conservatively to existing `error_code` values; raw reason text is never exposed and
+unresponsive rows carry `retryable=false` and `upstream_status=null` because SearXNG supplies neither
+HTTP status nor retryability. `fallback` is always the required
+`{engine: null, status: "not_configured", reason: "no_fallback_engine"}` decision. SearXNG endpoint
+failures keep observed HTTP status/retry classification with at most two non-timeout attempts;
+timeouts, malformed/redirect payloads and upstream provider rows are not retried.
 
-Their ranked lists are merged with reciprocal rank fusion: a result scores `1 / (60 + rank)` for
-each engine that lists it, so results that several engines rank highly come first. Duplicates are
-merged by normalized URL (scheme and host case, `www.`, tracking parameters such as `utm_*`,
-fragments and a trailing slash are ignored), and each result lists the engines that returned it,
-for example `Engines: BraveAPI, DDGS`.
+Status rules:
 
-When fewer results than `limit` come back for a web search, **Brave (browser)** (`Brave`) scrapes
-search.brave.com in headless Firefox as a fallback, with a 30 s timeout, and its results are
-merged in.
+- `success`: accepted results returned (no unresponsive providers)
+- `partial`: results returned (or zero when SearXNG returned no raw rows) plus unresponsive-provider
+  error outcomes
+- `empty`: SearXNG returned no raw result rows and no unresponsive providers
+- `search_failed` (`isError`): SearXNG endpoint timeout/HTTP/malformed failure, all rows rejected
+  (`invalid_result`) or valid-row resolution timeout with no accepted rows (`timeout`)
+- `result_count` for the `SearXNG` success outcome equals the number of returned unique resolved
+  results after `limit` (equal to `total_results`)
+
+### Filter behavior and upstream differences
+
+- `source`: maps `web` -> SearXNG `categories=general`, and `news`/`images`/`videos` to the same
+  category names; unknown sources normalize to `web`. Category coverage depends on the engines enabled
+  in SearXNG.
+- `recency_days`: `1` -> `time_range=day`, `2-7` -> `week`, `8-30` -> `month`, `31-365` -> `year`;
+  other values omit the filter. SearXNG engines support time filters variably.
+- `language`/`country`: sent as a normalized SearXNG `language` locale (for example
+  `language=fr, country=CA` -> `fr-CA`; `country=jp` -> `ja-JP`; `country=br` -> `pt-BR`; defaults in
+  `filters.py`). SearXNG has no separate country parameter; engines treat locale as a hint and may
+  ignore it. Unsupported/invalid values are omitted rather than sent malformed.
+- `limit` (clamped 1-10) is applied client-side after validation/resolution/deduplication; SearXNG
+  supplies one ranked page of results. Duplicate upstream URLs or safety rejections can reduce the
+  final count below `limit`.
 
 Page content is fetched over HTTP and extracted with trafilatura. Pages that need JavaScript
 or return a bot check are rendered in one shared headless Firefox, with a new browser context
 per page.
 
-### Supported Parameters
-- **Core**: `query` (required), `limit`/`top_n`, `include_content`, `max_content_length`
-- **Time filtering**: `recency_days` (1=day, 7=week, 30=month, 365=year)
-- **Content type**: `source` ("news", "images", "videos", "web")
-- **Language filtering**: `language` (e.g., "en", "es", "fr", "de"). Applied directly by the Brave
-  Search API; for the other engines it refines `country` into a region such as `ca-fr`
-- **Geographic filtering**: `country` (e.g., "US", "GB", "FR", "DE")
-
 ## Security
 
-The extraction tools fetch URLs chosen by the model, so they only fetch **public http(s)
-URLs**. `file://` and other schemes are rejected, and so are hosts that resolve to loopback,
-private, link-local (including cloud metadata such as `169.254.169.254`) or other non-public
-addresses. The check runs before the fetch, on every HTTP redirect, and on every request the
-browser makes. Set `ALLOW_PRIVATE_URLS=true` only on trusted networks where fetching internal
+The extraction and result-URL paths fetch URLs chosen by search results or the model, so they only
+fetch **public http(s) URLs**. `file://` and other schemes are rejected, and so are hosts that resolve
+to loopback, private, link-local (including cloud metadata such as `169.254.169.254`) or other
+non-public addresses. The check runs before the fetch, on every HTTP redirect, and on every request
+the browser makes. Result provider-wrapper URLs (DuckDuckGo `uddg`, Brave `/go/v1/`) are resolved only
+through allowlisted guarded hops.
+
+The configured `SEARXNG_BASE_URL` is trusted infrastructure and uses a separate HTTP client with
+redirects disabled (so `http://searxng:8080` works on the private Compose network without weakening
+the result URL guard). Set `ALLOW_PRIVATE_URLS=true` only on trusted networks where fetching internal
 sites is intended.
 
 Known limitation: DNS rebinding (a host that resolves to a public address when checked and a
 private one when connected) is not prevented.
 
-### Usage Examples
+## Usage Examples
 
 **Basic search:**
 ```json
@@ -148,6 +204,18 @@ private one when connected) is not prevented.
 {"query": "climate policy", "country": "FR", "language": "fr", "recency_days": 30, "source": "news"}
 ```
 
+## Migration from legacy DDGS configuration
+
+- Before 5.0.0, MixSearch queried Brave API, DDGS, DuckDuckGo HTML and a Brave browser fallback in
+  parallel and fused ranks with reciprocal rank fusion.
+- 5.0.0 removes those engines, search-specific blocked-page helpers, fusion, the `ddgs` dependency and
+  the `BRAVE_API_KEY`, `DDGS_BACKEND` and `ENGINE_TIMEOUT_SECONDS` settings.
+- Set `SEARXNG_BASE_URL` (default `http://localhost:8080`, Compose uses `http://searxng:8080`) and
+  optional `SEARXNG_TIMEOUT_SECONDS`, and deploy SearXNG with JSON enabled. Compose includes a pinned
+  private `searxng` service requiring `SEARXNG_SECRET`; see [docker/README.md](docker/README.md).
+- Legacy DDGS-specific work (issue #35) is superseded by the SearXNG backend; its remaining open
+  disposition is tracked in [docs/decision-log.md](docs/decision-log.md).
+
 ## Project Structure
 
 ```
@@ -155,23 +223,25 @@ mcp-mixsearch/
 ├── features/             # Feature implementations
 │   └── web_search/       # Web search feature
 │       ├── __init__.py
-│       ├── service.py    # Orchestrates engines and content extraction
-│       ├── engines.py    # Brave API, DDGS, Brave and DuckDuckGo scraping engines
-│       ├── fusion.py     # URL normalization and reciprocal rank fusion
+│       ├── service.py    # SearXNG orchestration, URL resolution and content extraction
+│       ├── searxng.py    # Trusted async SearXNG JSON client and response normalization
 │       ├── extraction.py # HTTP + trafilatura extraction with browser fallback
 │       ├── browser.py    # Shared headless Firefox
-│       ├── filters.py    # Normalized search filters and per-engine parameters
-│       ├── url_safety.py # Public http(s) URL guard
-│       ├── models.py     # SearchResult
+│       ├── filters.py    # Normalized search filters and native SearXNG parameters
+│       ├── row_validation.py # Row checks, canonical URL normalization and duplicate merge
+│       ├── url_safety.py # Public http(s) URL guard and provider wrapper resolver
+│       ├── models.py     # SearchResult and diagnostics models
+│       ├── schemas.py    # Structured output models
 │       ├── tool.py       # MCP tool registrations
 │       ├── instructions.md          # Full web search documentation
 │       ├── instructions_summaries.md # Search summaries documentation
 │       └── instructions_single_page.md # Single page extraction documentation
+├── docker/               # Compose files and SearXNG settings (searxng/settings.yml)
 ├── tests/                # pytest suite (offline by default)
 ├── config.py             # Configuration management
 ├── server.py             # Main server entry point
 ├── pyproject.toml        # Project configuration
-├── uv.lock              # Dependency lock file
+├── uv.lock               # Dependency lock file
 ├── README.md
 └── LICENSE
 ```
@@ -181,13 +251,16 @@ mcp-mixsearch/
 ### Testing
 
 ```bash
-uv run pytest          # offline tests: network, DNS and the browser are faked
-uv run pytest -m live  # live tests against real search engines and websites
-uv run ruff check
+uv sync --locked
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+uv run pytest
+uv run pytest -m live  # live tests against a real SearXNG instance (SEARXNG_BASE_URL) and websites
+uv run .agents/sync_agents.py --check
 ```
 
 Browser-based paths need Firefox for Playwright: `uv run playwright install firefox`.
-CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs ruff and the offline tests on
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs ruff, mypy, pytest and agent sync on
 pull requests and pushes to `main`.
 
 ### Building
@@ -200,8 +273,8 @@ uv build
 
 - **mcp-service-kit**: MCP server infrastructure (transports, CLI, config)
 - fastmcp: MCP protocol implementation
-- ddgs: Metasearch library
-- httpx: HTTP client for search APIs and content extraction
+- **SearXNG** (external service): web search backend, deployed via Compose or independently
+- httpx: HTTP client for SearXNG search requests and content extraction
 - trafilatura: Main-content extraction
 - playwright: Browser automation for dynamic content (the Docker image installs Firefox with the version locked in `uv.lock`)
 - beautifulsoup4: HTML parsing
