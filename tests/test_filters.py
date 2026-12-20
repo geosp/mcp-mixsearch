@@ -4,23 +4,25 @@ from features.web_search.filters import SearchFilters
 
 
 @pytest.mark.parametrize(
-    "days, bucket",
+    "days, bucket, time_range",
     [
-        (None, None),
-        (-1, None),
-        (0, None),
-        (1, "d"),
-        (2, "w"),
-        (7, "w"),
-        (8, "m"),
-        (30, "m"),
-        (31, "y"),
-        (365, "y"),
-        (366, None),
+        (None, None, None),
+        (-1, None, None),
+        (0, None, None),
+        (1, "d", "day"),
+        (2, "w", "week"),
+        (7, "w", "week"),
+        (8, "m", "month"),
+        (30, "m", "month"),
+        (31, "y", "year"),
+        (365, "y", "year"),
+        (366, None, None),
     ],
 )
-def test_time_bucket(days, bucket):
-    assert SearchFilters(recency_days=days).time_bucket == bucket
+def test_time_bucket_and_time_range(days, bucket, time_range):
+    filters = SearchFilters(recency_days=days)
+    assert filters.time_bucket == bucket
+    assert filters.searxng_time_range == time_range
 
 
 def test_top_n_overrides_limit():
@@ -36,51 +38,56 @@ def test_source_normalized_and_unknown_falls_back_to_web():
     assert SearchFilters.from_tool_args(source=" NEWS ").source == "news"
     assert SearchFilters.from_tool_args(source="podcasts").source == "web"
     assert SearchFilters.from_tool_args().source == "web"
-
-
-def test_language_and_country_lowercased():
-    filters = SearchFilters.from_tool_args(language="FR", country="FR")
-    assert (filters.language, filters.country) == ("fr", "fr")
+    assert SearchFilters(source="web").searxng_params()["categories"] == "general"
+    assert SearchFilters.from_tool_args(source="videos").searxng_params() == {
+        "categories": "videos"
+    }
 
 
 @pytest.mark.parametrize(
-    "country, language, region",
+    "language, country, expected",
     [
-        (None, "fr", None),
-        ("us", None, "us-en"),
-        ("fr", None, "fr-fr"),
-        ("gb", None, "uk-en"),
-        ("ca", "fr", "ca-fr"),
-        ("br", None, "br-pt"),
+        (None, None, None),
+        ("fr", None, "fr"),
+        ("en-us", None, "en-US"),
+        ("fr_FR", None, "fr-FR"),
+        (None, "us", "en-US"),
+        (None, "fr", "fr-FR"),
+        (None, "gb", "en-GB"),
+        (None, "br", "pt-BR"),
+        (None, "cn", "zh-CN"),
+        (None, "de", "de-DE"),
+        (None, "es", "es-ES"),
+        (None, "it", "it-IT"),
+        (None, "jp", "ja-JP"),
+        (None, "kr", "ko-KR"),
+        (None, "mx", "es-MX"),
+        (None, "nl", "nl-NL"),
+        (None, "pl", "pl-PL"),
+        (None, "pt", "pt-PT"),
+        (None, "ru", "ru-RU"),
+        (None, "se", "sv-SE"),
+        (None, "zz", "en-ZZ"),
+        (" fr ", " ca ", "fr-CA"),
+        ("fr", "ca", "fr-CA"),
+        ("fr", "gb", "fr-GB"),
+        ("de", "br", "de-BR"),
+        ("bad!", None, None),
+        ("bad!", "mx", "es-MX"),
+        ("en", "invalid", "en"),
     ],
 )
-def test_region(country, language, region):
-    assert SearchFilters(country=country, language=language).region == region
+def test_searxng_language_mapping(language, country, expected):
+    assert SearchFilters(language=language, country=country).searxng_language == expected
 
 
-def test_ddgs_kwargs():
-    filters = SearchFilters.from_tool_args(limit=4, recency_days=7, country="DE")
-    assert filters.ddgs_kwargs("auto") == {
-        "max_results": 4,
-        "backend": "auto",
-        "timelimit": "w",
-        "region": "de-de",
+def test_searxng_params_full():
+    filters = SearchFilters.from_tool_args(
+        limit=4, recency_days=7, source="news", language="EN", country="GB"
+    )
+    assert filters.searxng_params() == {
+        "categories": "news",
+        "time_range": "week",
+        "language": "en-GB",
     }
-    assert SearchFilters().ddgs_kwargs("bing") == {"max_results": 5, "backend": "bing"}
-
-
-def test_brave_api_params():
-    filters = SearchFilters.from_tool_args(limit=3, recency_days=1, language="es", country="mx")
-    assert filters.brave_api_params() == {
-        "count": 3,
-        "country": "MX",
-        "search_lang": "es",
-        "freshness": "pd",
-    }
-
-
-def test_brave_web_and_ddg_html_params():
-    filters = SearchFilters.from_tool_args(recency_days=30, language="fr", country="fr")
-    assert filters.brave_web_params() == {"country": "FR", "lang": "fr", "tf": "m"}
-    assert filters.ddg_html_params() == {"kl": "fr-fr", "df": "m"}
-    assert SearchFilters().ddg_html_params() == {}
+    assert SearchFilters().searxng_params() == {"categories": "general"}

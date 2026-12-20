@@ -8,8 +8,8 @@
           "url": "https://modelcontextprotocol.io",
           "description": "An open protocol that standardizes how applications provide context to LLMs.",
           "engines": [
-            "BraveAPI",
-            "DDGS"
+            "duckduckgo",
+            "bing"
           ],
           "published_date": "2026-12-01",
           "retrieved_at": "2026-12-17T07:00:00+00:00",
@@ -23,10 +23,9 @@
         {
           "title": "Some unreachable page",
           "url": "https://slow.example",
-          "description": "Summary from the engine even though extraction failed.",
+          "description": "Summary from SearXNG even though extraction failed.",
           "engines": [
-            "DDGS",
-            "DuckDuckGo"
+            "startpage"
           ],
           "published_date": null,
           "retrieved_at": "2026-12-17T07:00:00+00:00",
@@ -42,28 +41,10 @@
       "status": "success",
       "engine_outcomes": [
         {
-          "engine": "BraveAPI",
-          "role": "primary",
-          "status": "success",
-          "result_count": 1,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "DDGS",
+          "engine": "SearXNG",
           "role": "primary",
           "status": "success",
           "result_count": 2,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "DuckDuckGo",
-          "role": "primary",
-          "status": "success",
-          "result_count": 1,
           "error_code": null,
           "retryable": false,
           "upstream_status": null
@@ -71,9 +52,9 @@
       ],
       "request_id": "req-example",
       "fallback": {
-        "engine": "Brave",
-        "status": "not_needed",
-        "reason": "results_at_limit"
+        "engine": null,
+        "status": "not_configured",
+        "reason": "no_fallback_engine"
       }
     },
     "partial": {
@@ -84,8 +65,7 @@
           "url": "https://modelcontextprotocol.io",
           "description": "An open protocol for LLM context.",
           "engines": [
-            "DDGS",
-            "DuckDuckGo"
+            "duckduckgo"
           ],
           "published_date": "2026-12-01",
           "retrieved_at": "2026-12-17T07:00:00+00:00",
@@ -101,16 +81,7 @@
       "status": "partial",
       "engine_outcomes": [
         {
-          "engine": "BraveAPI",
-          "role": "primary",
-          "status": "timeout",
-          "result_count": 0,
-          "error_code": "timeout",
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "DDGS",
+          "engine": "SearXNG",
           "role": "primary",
           "status": "success",
           "result_count": 1,
@@ -119,29 +90,20 @@
           "upstream_status": null
         },
         {
-          "engine": "DuckDuckGo",
+          "engine": "qwant",
           "role": "primary",
-          "status": "success",
-          "result_count": 1,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "Brave",
-          "role": "fallback",
           "status": "error",
           "result_count": 0,
-          "error_code": "execution_failed",
-          "retryable": true,
+          "error_code": "blocked",
+          "retryable": false,
           "upstream_status": null
         }
       ],
       "request_id": "req-example",
       "fallback": {
-        "engine": "Brave",
-        "status": "attempted",
-        "reason": "results_below_limit"
+        "engine": null,
+        "status": "not_configured",
+        "reason": "no_fallback_engine"
       }
     },
     "empty": {
@@ -151,35 +113,8 @@
       "status": "empty",
       "engine_outcomes": [
         {
-          "engine": "BraveAPI",
+          "engine": "SearXNG",
           "role": "primary",
-          "status": "empty",
-          "result_count": 0,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "DDGS",
-          "role": "primary",
-          "status": "empty",
-          "result_count": 0,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "DuckDuckGo",
-          "role": "primary",
-          "status": "empty",
-          "result_count": 0,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "Brave",
-          "role": "fallback",
           "status": "empty",
           "result_count": 0,
           "error_code": null,
@@ -189,9 +124,9 @@
       ],
       "request_id": "req-example",
       "fallback": {
-        "engine": "Brave",
-        "status": "attempted",
-        "reason": "results_below_limit"
+        "engine": null,
+        "status": "not_configured",
+        "reason": "no_fallback_engine"
       }
     },
     "error": {
@@ -202,47 +137,20 @@
           "reason": "all_engines_failed",
           "engine_outcomes": [
             {
-              "engine": "BraveAPI",
+              "engine": "SearXNG",
               "role": "primary",
               "status": "error",
               "result_count": 0,
-              "error_code": "execution_failed",
+              "error_code": "http_error",
               "retryable": true,
-              "upstream_status": null
-            },
-            {
-              "engine": "DDGS",
-              "role": "primary",
-              "status": "timeout",
-              "result_count": 0,
-              "error_code": "timeout",
-              "retryable": false,
-              "upstream_status": null
-            },
-            {
-              "engine": "DuckDuckGo",
-              "role": "primary",
-              "status": "error",
-              "result_count": 0,
-              "error_code": "execution_failed",
-              "retryable": true,
-              "upstream_status": null
-            },
-            {
-              "engine": "Brave",
-              "role": "fallback",
-              "status": "error",
-              "result_count": 0,
-              "error_code": "execution_failed",
-              "retryable": true,
-              "upstream_status": null
+              "upstream_status": 503
             }
           ],
           "request_id": "req-example",
           "fallback": {
-            "engine": "Brave",
-            "status": "attempted",
-            "reason": "results_below_limit"
+            "engine": null,
+            "status": "not_configured",
+            "reason": "no_fallback_engine"
           }
         }
       }
@@ -266,9 +174,8 @@
           "url": "https://modelcontextprotocol.io",
           "description": "An open protocol for LLM context.",
           "engines": [
-            "BraveAPI",
-            "DDGS",
-            "DuckDuckGo"
+            "duckduckgo",
+            "bing"
           ],
           "published_date": "2026-12-01",
           "retrieved_at": "2026-12-17T07:00:00+00:00"
@@ -278,25 +185,7 @@
       "status": "success",
       "engine_outcomes": [
         {
-          "engine": "BraveAPI",
-          "role": "primary",
-          "status": "success",
-          "result_count": 1,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "DDGS",
-          "role": "primary",
-          "status": "success",
-          "result_count": 1,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "DuckDuckGo",
+          "engine": "SearXNG",
           "role": "primary",
           "status": "success",
           "result_count": 1,
@@ -307,9 +196,9 @@
       ],
       "request_id": "req-example",
       "fallback": {
-        "engine": "Brave",
-        "status": "not_needed",
-        "reason": "results_at_limit"
+        "engine": null,
+        "status": "not_configured",
+        "reason": "no_fallback_engine"
       }
     },
     "partial": {
@@ -320,8 +209,7 @@
           "url": "https://modelcontextprotocol.io",
           "description": "An open protocol for LLM context.",
           "engines": [
-            "DDGS",
-            "DuckDuckGo"
+            "duckduckgo"
           ],
           "published_date": null,
           "retrieved_at": "2026-12-17T07:00:00+00:00"
@@ -331,16 +219,7 @@
       "status": "partial",
       "engine_outcomes": [
         {
-          "engine": "BraveAPI",
-          "role": "primary",
-          "status": "error",
-          "result_count": 0,
-          "error_code": "execution_failed",
-          "retryable": true,
-          "upstream_status": null
-        },
-        {
-          "engine": "DDGS",
+          "engine": "SearXNG",
           "role": "primary",
           "status": "success",
           "result_count": 1,
@@ -349,29 +228,20 @@
           "upstream_status": null
         },
         {
-          "engine": "DuckDuckGo",
+          "engine": "qwant",
           "role": "primary",
-          "status": "success",
-          "result_count": 1,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "Brave",
-          "role": "fallback",
           "status": "error",
           "result_count": 0,
-          "error_code": "execution_failed",
-          "retryable": true,
+          "error_code": "blocked",
+          "retryable": false,
           "upstream_status": null
         }
       ],
       "request_id": "req-example",
       "fallback": {
-        "engine": "Brave",
-        "status": "attempted",
-        "reason": "results_below_limit"
+        "engine": null,
+        "status": "not_configured",
+        "reason": "no_fallback_engine"
       }
     },
     "empty": {
@@ -381,35 +251,8 @@
       "status": "empty",
       "engine_outcomes": [
         {
-          "engine": "BraveAPI",
+          "engine": "SearXNG",
           "role": "primary",
-          "status": "empty",
-          "result_count": 0,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "DDGS",
-          "role": "primary",
-          "status": "empty",
-          "result_count": 0,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "DuckDuckGo",
-          "role": "primary",
-          "status": "empty",
-          "result_count": 0,
-          "error_code": null,
-          "retryable": false,
-          "upstream_status": null
-        },
-        {
-          "engine": "Brave",
-          "role": "fallback",
           "status": "empty",
           "result_count": 0,
           "error_code": null,
@@ -419,26 +262,26 @@
       ],
       "request_id": "req-example",
       "fallback": {
-        "engine": "Brave",
-        "status": "attempted",
-        "reason": "results_below_limit"
+        "engine": null,
+        "status": "not_configured",
+        "reason": "no_fallback_engine"
       }
     },
     "error": {
       "error": {
         "code": "search_failed",
-        "message": "Search failed: no search engine supports the requested source",
+        "message": "Search failed: all applicable search engines failed or timed out",
         "details": {
-          "reason": "no_applicable_engine",
+          "reason": "all_engines_failed",
           "engine_outcomes": [
             {
-              "engine": "CustomEngine",
+              "engine": "SearXNG",
               "role": "primary",
-              "status": "unsupported",
+              "status": "error",
               "result_count": 0,
-              "error_code": null,
-              "retryable": false,
-              "upstream_status": null
+              "error_code": "http_error",
+              "retryable": true,
+              "upstream_status": 503
             }
           ],
           "request_id": "req-example",

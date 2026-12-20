@@ -1,7 +1,7 @@
 """
 Web Search feature for the MCP MixSearch
 
-Provides comprehensive web search capabilities with multiple engines and content extraction.
+Provides SearXNG-backed web search capabilities and content extraction.
 """
 
 from .service import WebSearchService

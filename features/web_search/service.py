@@ -1,9 +1,8 @@
 """
 Web Search Service
 
-Queries the cheap search engines in parallel, fuses their ranked results with
-reciprocal rank fusion, falls back to the browser engine when results are
-short, and extracts page content.
+Queries the configured SearXNG instance, validates and resolves returned result
+URLs through the existing safety guard, and extracts page content.
 """
 
 import asyncio
@@ -12,30 +11,20 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from fake_useragent import UserAgent
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from config import WebSearchConfig
 
 from .browser import BrowserManager
-from .engines import (
-    BraveApiEngine,
-    BraveBrowserEngine,
-    DdgsEngine,
-    DuckDuckGoHtmlEngine,
-    SearchEngine,
-)
 from .extraction import ContentExtractor, classify_extraction_error
-from .filters import SOURCES, SearchFilters
-from .fusion import fuse_results
+from .filters import SearchFilters
 from .models import (
     EXTRACTION_ERROR_MESSAGES,
     EngineErrorCode,
     EngineOutcome,
-    EngineRole,
     FallbackDecision,
     SearchEngineUnexpectedResponseError,
     SearchExecutionError,
@@ -44,7 +33,14 @@ from .models import (
     exception_class_chain,
 )
 from .observability import current_request_id, request_scope, result_index_scope
-from .row_validation import validate_rows
+from .row_validation import dedupe_results, validate_rows
+from .searxng import (
+    SEARXNG_ENGINE_NAME,
+    SearxngBackend,
+    SearxngClient,
+    SearxngResponse,
+    unresponsive_outcomes,
+)
 from .url_safety import (
     ProviderURLResolver,
     UnsafeURLError,
@@ -55,19 +51,19 @@ from .url_safety import (
 logger = logging.getLogger(__name__)
 
 HTTP_TIMEOUT_SECONDS = 15.0
-FALLBACK_TIMEOUT_SECONDS = 30.0
 URL_RESOLUTION_TIMEOUT_SECONDS = 5.0
 URL_RESOLUTION_MAX_HOPS = 5
+RESOLUTION_LOOKAHEAD = 10
 RETRY_MAX_ATTEMPTS = 2
 RETRY_BASE_DELAY_SECONDS = 0.5
 RETRY_MAX_DELAY_SECONDS = 5.0
 MIN_RETRY_ATTEMPT_SECONDS = 0.05
 PREVIEW_CHARS = 500
-ALL_SOURCES = frozenset(SOURCES)
+NO_FALLBACK = FallbackDecision(None, "not_configured", "no_fallback_engine")
 
 
 class _EngineRaisedTimeout(Exception):
-    """An engine raised TimeoutError itself, distinct from the provider's own time limit"""
+    """The SearXNG client raised TimeoutError itself, distinct from the request deadline."""
 
 
 class _EngineErrorInfo:
@@ -132,7 +128,7 @@ def classify_engine_error(exc: BaseException) -> _EngineErrorInfo:
             return _EngineErrorInfo("http_error", False, status)
         return _EngineErrorInfo("unexpected_response", False, status)
     if isinstance(exc, _EngineRaisedTimeout) or isinstance(
-        exc, (TimeoutError, asyncio.TimeoutError, PlaywrightTimeoutError)
+        exc, (TimeoutError, asyncio.TimeoutError)
     ):
         return _EngineErrorInfo("timeout", False)
     if isinstance(exc, httpx.TimeoutException):
@@ -151,16 +147,11 @@ def classify_engine_error(exc: BaseException) -> _EngineErrorInfo:
         )
     if isinstance(exc, SearchEngineResponseError):
         return _EngineErrorInfo("execution_failed", True, exc.upstream_status)
+    if isinstance(exc, httpx.InvalidURL):
+        return _EngineErrorInfo("execution_failed", False)
     if isinstance(exc, (httpx.HTTPError, OSError)):
         return _EngineErrorInfo("network_error", True)
     return _EngineErrorInfo("execution_failed", True)
-
-
-def engine_supports_source(engine: SearchEngine, source: str) -> bool:
-    """Whether an engine supports a source; test engines without a declaration support all"""
-    declared = getattr(engine, "supported_sources", None)
-    supported = frozenset(declared) if declared is not None else ALL_SOURCES
-    return source in supported
 
 
 class WebSearchService:
@@ -171,23 +162,22 @@ class WebSearchService:
         guard: Optional[URLGuard] = None,
         http_client: Optional[httpx.AsyncClient] = None,
         browser: Optional[BrowserManager] = None,
-        engines: Optional[Sequence[SearchEngine]] = None,
-        fallback_engine: Optional[SearchEngine] = None,
+        searxng_client: Optional[SearxngBackend] = None,
+        searxng_http_client: Optional[httpx.AsyncClient] = None,
         resolver: Optional[ProviderURLResolver] = None,
     ):
         """
         Args:
             config: Web search configuration (read from the environment if omitted)
             guard, http_client, browser: Overrides, for tests
-            engines: Engines queried in parallel, for tests
-            fallback_engine: Engine used when results are short, for tests. When
-                engines is given and this is omitted, there is no fallback.
+            searxng_client: SearXNG backend override, for tests
+            searxng_http_client: httpx.AsyncClient override for the SearXNG client, for tests
             resolver: Provider URL resolver, for tests
         """
         config = config or WebSearchConfig()
         self.max_content_length = config.max_content_length
         self.max_concurrent_requests = config.max_concurrent_requests
-        self.engine_timeout = config.engine_timeout_seconds
+        self.searxng_timeout = config.searxng_timeout_seconds
         self.url_resolution_timeout = URL_RESOLUTION_TIMEOUT_SECONDS
         self.retry_max_attempts = RETRY_MAX_ATTEMPTS
         self.retry_base_delay_seconds = RETRY_BASE_DELAY_SECONDS
@@ -210,28 +200,14 @@ class WebSearchService:
             max_hops=URL_RESOLUTION_MAX_HOPS,
             max_concurrency=config.max_concurrent_requests,
         )
-        self.engines: List[SearchEngine]
-        self.fallback_engine: Optional[SearchEngine]
-        if engines is None:
-            self.engines = self._build_engines(config)
-            self.fallback_engine = fallback_engine or BraveBrowserEngine(self.browser)
-        else:
-            self.engines = list(engines)
-            self.fallback_engine = fallback_engine
+        self.searxng_client: SearxngBackend = searxng_client or SearxngClient(
+            config.searxng_base_url,
+            timeout=self.searxng_timeout,
+            http_client=searxng_http_client,
+        )
 
     def _random_user_agent(self) -> str:
         return self._ua.random
-
-    def _build_engines(self, config: WebSearchConfig) -> List[SearchEngine]:
-        """The cheap engines, queried in parallel on every search"""
-        engines: List[SearchEngine] = []
-        if config.brave_api_key:
-            engines.append(BraveApiEngine(config.brave_api_key, self.http_client))
-        engines += [
-            DdgsEngine(config.ddgs_backend),
-            DuckDuckGoHtmlEngine(self.http_client, self._random_user_agent),
-        ]
-        return engines
 
     async def search_and_extract(
         self,
@@ -251,7 +227,7 @@ class WebSearchService:
                 filters.limit,
             )
 
-            results, status, outcomes, fallback = await self._multi_engine_search(query, filters)
+            results, status, outcomes, fallback = await self._search(query, filters)
 
             if include_content:
                 await self._extract_content_concurrent(results, max_content_length)
@@ -285,7 +261,7 @@ class WebSearchService:
                 filters.limit,
             )
 
-            results, status, outcomes, fallback = await self._multi_engine_search(query, filters)
+            results, status, outcomes, fallback = await self._search(query, filters)
 
             logger.info(
                 "summaries completed: request_id=%s status=%s results=%d duration_ms=%.1f",
@@ -337,122 +313,85 @@ class WebSearchService:
                 )
 
     async def aclose(self) -> None:
-        """Close the HTTP client and the browser"""
-        await self.http_client.aclose()
-        await self.browser.close()
+        """Close the SearXNG client, HTTP client and browser, attempting every close."""
+        try:
+            await self.searxng_client.aclose()
+        finally:
+            try:
+                await self.http_client.aclose()
+            finally:
+                await self.browser.close()
 
-    async def _multi_engine_search(
+    async def _search(
         self, query: str, filters: SearchFilters
     ) -> Tuple[List[SearchResult], SearchStatus, List[EngineOutcome], FallbackDecision]:
-        """
-        Query the cheap engines in parallel and fuse their results; run the
-        fallback engine only when fewer than filters.limit results come back.
-        Returns results, response status, outcomes, and the fallback decision.
-        """
         request_id = current_request_id()
-        runs = list(
-            await asyncio.gather(
-                *[
-                    self._run_engine(
-                        engine,
-                        "primary",
-                        query,
-                        filters,
-                        self.engine_timeout,
-                    )
-                    for engine in self.engines
-                ]
-            )
+        response, failure = await self._run_searxng(query, filters)
+        if response is None:
+            outcomes = [failure] if failure is not None else []
+            raise SearchExecutionError("all_engines_failed", outcomes, NO_FALLBACK, request_id)
+        valid_rows, rejected_reasons = validate_rows(response.results)
+        candidates = valid_rows[: filters.limit + RESOLUTION_LOOKAHEAD]
+        resolution_start = time.monotonic()
+        accepted, resolution_timeout = await self._resolve_rows(candidates)
+        deduped = dedupe_results(accepted)
+        results = deduped[: filters.limit]
+        resolution_ms = (time.monotonic() - resolution_start) * 1000
+        rejected_count = (
+            response.malformed_count + len(rejected_reasons) + (len(candidates) - len(accepted))
         )
-        outcomes = [outcome for outcome, _ in runs]
-        lists = [(outcome.engine, results) for outcome, results in runs]
-        merged = fuse_results(lists)
-
-        decision_start = time.monotonic()
-        fallback = self._decide_fallback(filters, len(merged))
+        skipped_beyond_window = max(0, len(valid_rows) - len(candidates))
         logger.info(
-            "fallback decision: request_id=%s engine=%s status=%s reason=%s duration_ms=%.1f",
-            current_request_id(),
-            fallback.engine,
-            fallback.status,
-            fallback.reason,
-            (time.monotonic() - decision_start) * 1000,
+            "searxng validation: request_id=%s raw_results=%d malformed=%d valid=%d candidates=%d resolved=%d unique=%d returned=%d rejected=%d skipped_beyond_window=%d resolution_timeout=%s validation_reasons=%s duration_ms=%.2f",
+            request_id,
+            response.raw_result_count,
+            response.malformed_count,
+            len(valid_rows),
+            len(candidates),
+            len(accepted),
+            len(deduped),
+            len(results),
+            rejected_count,
+            skipped_beyond_window,
+            resolution_timeout,
+            ",".join(sorted(set(rejected_reasons))) or "none",
+            resolution_ms,
         )
-        if fallback.status == "attempted" and self.fallback_engine is not None:
-            logger.info(
-                "%d of %d results; trying %s: request_id=%s",
-                len(merged),
-                filters.limit,
-                self.fallback_engine.name,
-                current_request_id(),
+        if results:
+            outcome = EngineOutcome(
+                SEARXNG_ENGINE_NAME, "primary", "success", len(results), None, False, None
             )
-            outcome, results = await self._run_engine(
-                self.fallback_engine,
-                "fallback",
-                query,
-                filters,
-                FALLBACK_TIMEOUT_SECONDS,
+        elif response.raw_result_count == 0:
+            outcome = EngineOutcome(SEARXNG_ENGINE_NAME, "primary", "empty", 0)
+        elif resolution_timeout and candidates:
+            outcome = EngineOutcome(
+                SEARXNG_ENGINE_NAME, "primary", "error", 0, "timeout", False, None
             )
-            outcomes.append(outcome)
-            lists.append((outcome.engine, results))
-            merged = fuse_results(lists)
-
-        applicable = [o for o in outcomes if o.status != "unsupported"]
-        if not applicable:
-            raise SearchExecutionError("no_applicable_engine", outcomes, fallback, request_id)
-
-        succeeded = [o for o in applicable if o.status in ("success", "empty")]
-        if not succeeded:
-            raise SearchExecutionError("all_engines_failed", outcomes, fallback, request_id)
-
-        failed = [o for o in applicable if o.status in ("error", "timeout")]
-        results = merged[: filters.limit]
-        if failed:
-            status: SearchStatus = "partial"
-        elif results:
-            status = "success"
         else:
-            status = "empty"
-
+            outcome = EngineOutcome(
+                SEARXNG_ENGINE_NAME, "primary", "error", 0, "invalid_result", False, None
+            )
+        provider_outcomes = unresponsive_outcomes(response.unresponsive_engines)
+        outcomes = [outcome] + provider_outcomes
+        succeeded = [o for o in outcomes if o.status in ("success", "empty")]
+        if not succeeded:
+            raise SearchExecutionError("all_engines_failed", outcomes, NO_FALLBACK, request_id)
+        if outcome.status == "empty":
+            status: SearchStatus = "partial" if provider_outcomes else "empty"
+        elif provider_outcomes and len(results) < filters.limit:
+            status = "partial"
+        else:
+            status = "success"
         if not results:
             logger.warning(
-                "Search completed with no results: status=%s request_id=%s",
-                status,
-                current_request_id(),
+                "Search completed with no results: status=%s request_id=%s", status, request_id
             )
-        return results, status, outcomes, fallback
+        return results, status, outcomes, NO_FALLBACK
 
-    def _decide_fallback(self, filters: SearchFilters, merged_count: int) -> FallbackDecision:
-        engine = self.fallback_engine
-        if engine is None:
-            return FallbackDecision(None, "not_configured", "no_fallback_engine")
-        if filters.source != "web":
-            return FallbackDecision(engine.name, "not_eligible", "source_not_web")
-        if not engine_supports_source(engine, "web"):
-            return FallbackDecision(engine.name, "not_eligible", "fallback_unsupported_source")
-        if merged_count >= filters.limit:
-            return FallbackDecision(engine.name, "not_needed", "results_at_limit")
-        return FallbackDecision(engine.name, "attempted", "results_below_limit")
-
-    async def _resolve_rows(
-        self, rows: List[SearchResult], probe_budget: Optional[List[int]] = None
-    ) -> Tuple[List[SearchResult], bool]:
+    async def _resolve_rows(self, rows: List[SearchResult]) -> Tuple[List[SearchResult], bool]:
         if not rows:
             return [], False
-        selected: List[SearchResult] = []
-        for result in rows:
-            try:
-                needs_probe = self.resolver.needs_network_probe(result.url)
-            except Exception:
-                continue
-            if probe_budget is not None and needs_probe:
-                if probe_budget[0] <= 0:
-                    continue
-                probe_budget[0] -= 1
-            selected.append(result)
-        if not selected:
-            return [], False
-        tasks = [asyncio.create_task(self._resolve_one(result)) for result in selected]
+        tasks = [asyncio.create_task(self._resolve_one(result)) for result in rows]
         try:
             done, pending = await asyncio.wait(tasks, timeout=self.url_resolution_timeout)
         except BaseException:
@@ -494,37 +433,23 @@ class WebSearchService:
             return None, "invalid"
         return replace(result, url=resolved_url), None
 
-    async def _run_engine(
-        self,
-        engine: SearchEngine,
-        role: EngineRole,
-        query: str,
-        filters: SearchFilters,
-        timeout: float,
-    ) -> Tuple[EngineOutcome, List[SearchResult]]:
-        """Run one engine under retry/deadline/resolution bounds and record its outcome."""
+    async def _run_searxng(
+        self, query: str, filters: SearchFilters
+    ) -> Tuple[Optional[SearxngResponse], Optional[EngineOutcome]]:
+        """Run the SearXNG request under retry/deadline bounds and record its outcome."""
         request_id = current_request_id()
         started = time.monotonic()
-        if not engine_supports_source(engine, filters.source):
-            logger.info(
-                "Search engine %s does not support source %r: request_id=%s duration_ms=%.1f",
-                engine.name,
-                filters.source,
-                request_id,
-                (time.monotonic() - started) * 1000,
-            )
-            return EngineOutcome(engine.name, role, "unsupported", 0), []
 
-        async def search_once() -> List[SearchResult]:
+        async def search_once() -> SearxngResponse:
             try:
-                return await engine.search(query, filters)
+                return await self.searxng_client.search(query, filters)
             except TimeoutError as exc:
                 raise _EngineRaisedTimeout() from exc
 
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + self.searxng_timeout
         attempts = 0
         last_info: Optional[_EngineErrorInfo] = None
-        results: Optional[List[SearchResult]] = None
+        response: Optional[SearxngResponse] = None
         deadline_timed_out = False
         while attempts < self.retry_max_attempts:
             attempts += 1
@@ -536,35 +461,37 @@ class WebSearchService:
             attempt_start = time.monotonic()
             logger.info(
                 "Search engine %s attempt %d started: request_id=%s",
-                engine.name,
+                SEARXNG_ENGINE_NAME,
                 attempts,
                 request_id,
             )
             try:
                 candidate = await asyncio.wait_for(search_once(), remaining)
-                if not isinstance(candidate, list):
-                    raise SearchEngineUnexpectedResponseError("engine returned non-list results")
-                results = candidate
+                if not isinstance(candidate, SearxngResponse):
+                    raise SearchEngineUnexpectedResponseError(
+                        "searxng client returned non-response"
+                    )
+                response = candidate
                 break
             except TimeoutError:
                 last_info = _EngineErrorInfo("timeout", False)
                 deadline_timed_out = True
                 logger.warning(
                     "Search engine %s timed out after %gs: request_id=%s attempts=%d duration_ms=%.1f",
-                    engine.name,
-                    timeout,
+                    SEARXNG_ENGINE_NAME,
+                    self.searxng_timeout,
                     request_id,
                     attempts,
                     (time.monotonic() - attempt_start) * 1000,
                 )
-                results = None
+                response = None
                 break
             except Exception as exc:
                 elapsed_ms = (time.monotonic() - attempt_start) * 1000
                 last_info = classify_engine_error(exc)
                 logger.warning(
                     "Search engine %s failed: %s: request_id=%s attempt=%d code=%s upstream_status=%s retryable=%s duration_ms=%.1f",
-                    engine.name,
+                    SEARXNG_ENGINE_NAME,
                     exception_class_chain(exc),
                     request_id,
                     attempts,
@@ -573,25 +500,23 @@ class WebSearchService:
                     last_info.retryable,
                     elapsed_ms,
                 )
-                results = None
+                response = None
                 if (
                     last_info.retryable
                     and last_info.error_code != "timeout"
                     and attempts < self.retry_max_attempts
                 ):
-                    delay = (
+                    raw_delay = (
                         last_info.retry_after_seconds
                         if last_info.retry_after_seconds is not None
-                        else min(
-                            self.retry_base_delay_seconds * (2 ** (attempts - 1)),
-                            self.retry_max_delay_seconds,
-                        )
+                        else self.retry_base_delay_seconds * (2 ** (attempts - 1))
                     )
+                    delay = min(raw_delay, self.retry_max_delay_seconds)
                     remaining_after = deadline - time.monotonic()
                     if delay + MIN_RETRY_ATTEMPT_SECONDS <= remaining_after:
                         logger.info(
                             "Retrying search engine %s in %.2fs: request_id=%s next_attempt=%d",
-                            engine.name,
+                            SEARXNG_ENGINE_NAME,
                             delay,
                             request_id,
                             attempts + 1,
@@ -600,107 +525,46 @@ class WebSearchService:
                         continue
                 break
 
-        if results is None:
+        if response is None:
             if last_info is None:
                 last_info = _EngineErrorInfo("execution_failed", True)
             is_timeout = deadline_timed_out and last_info.error_code == "timeout"
             if is_timeout:
                 logger.warning(
-                    "Search engine outcome: request_id=%s engine=%s role=%s status=timeout code=timeout upstream_status=%s retryable=false result_count=0 duration_ms=%.1f",
+                    "Search engine outcome: request_id=%s engine=%s role=primary status=timeout code=timeout upstream_status=%s retryable=false result_count=0 duration_ms=%.1f",
                     request_id,
-                    engine.name,
-                    role,
+                    SEARXNG_ENGINE_NAME,
                     last_info.upstream_status,
                     (time.monotonic() - started) * 1000,
                 )
-                return (
-                    EngineOutcome(
-                        engine.name, role, "timeout", 0, "timeout", False, last_info.upstream_status
-                    ),
-                    [],
+                return None, EngineOutcome(
+                    SEARXNG_ENGINE_NAME,
+                    "primary",
+                    "timeout",
+                    0,
+                    "timeout",
+                    False,
+                    last_info.upstream_status,
                 )
             logger.warning(
-                "Search engine outcome: request_id=%s engine=%s role=%s status=error code=%s upstream_status=%s retryable=%s result_count=0 duration_ms=%.1f",
+                "Search engine outcome: request_id=%s engine=%s role=primary status=error code=%s upstream_status=%s retryable=%s result_count=0 duration_ms=%.1f",
                 request_id,
-                engine.name,
-                role,
+                SEARXNG_ENGINE_NAME,
                 last_info.error_code,
                 last_info.upstream_status,
                 last_info.retryable,
                 (time.monotonic() - started) * 1000,
             )
-            return (
-                EngineOutcome(
-                    engine.name,
-                    role,
-                    "error",
-                    0,
-                    last_info.error_code,
-                    last_info.retryable,
-                    last_info.upstream_status,
-                ),
-                [],
+            return None, EngineOutcome(
+                SEARXNG_ENGINE_NAME,
+                "primary",
+                "error",
+                0,
+                last_info.error_code,
+                last_info.retryable,
+                last_info.upstream_status,
             )
-
-        valid_rows, rejected_reasons = validate_rows(results)
-        resolution_start = time.monotonic()
-        accepted, resolution_timeout = await self._resolve_rows(
-            valid_rows, probe_budget=[filters.limit]
-        )
-        resolution_ms = (time.monotonic() - resolution_start) * 1000
-        rejected_count = len(rejected_reasons) + (len(valid_rows) - len(accepted))
-        logger.info(
-            "search engine validation: request_id=%s engine=%s accepted=%d rejected=%d resolution_timeout=%s validation_reasons=%s duration_ms=%.1f",
-            request_id,
-            engine.name,
-            len(accepted),
-            rejected_count,
-            resolution_timeout,
-            ",".join(sorted(set(rejected_reasons))) or "none",
-            resolution_ms,
-        )
-        if accepted:
-            elapsed = time.monotonic() - started
-            logger.info(
-                "Search engine %s: %d results in %.2fs: request_id=%s duration_ms=%.1f rejected_count=%d",
-                engine.name,
-                len(accepted),
-                elapsed,
-                request_id,
-                elapsed * 1000,
-                rejected_count,
-            )
-            return (
-                EngineOutcome(engine.name, role, "success", len(accepted), None, False, None),
-                accepted,
-            )
-        if resolution_timeout and valid_rows:
-            logger.warning(
-                "Search engine %s resolution timed out: request_id=%s rejected_count=%d duration_ms=%.1f",
-                engine.name,
-                request_id,
-                rejected_count,
-                (time.monotonic() - started) * 1000,
-            )
-            return EngineOutcome(engine.name, role, "error", 0, "timeout", False, None), []
-        if results:
-            logger.warning(
-                "Search engine %s returned no valid rows: request_id=%s rejected_count=%d duration_ms=%.1f",
-                engine.name,
-                request_id,
-                rejected_count,
-                (time.monotonic() - started) * 1000,
-            )
-            return EngineOutcome(engine.name, role, "error", 0, "invalid_result", False, None), []
-        elapsed = time.monotonic() - started
-        logger.info(
-            "Search engine %s: 0 results in %.2fs: request_id=%s duration_ms=%.1f",
-            engine.name,
-            elapsed,
-            request_id,
-            elapsed * 1000,
-        )
-        return EngineOutcome(engine.name, role, "empty", 0), []
+        return response, None
 
     async def _extract_content_concurrent(
         self, results: List[SearchResult], max_content_length: Optional[int]

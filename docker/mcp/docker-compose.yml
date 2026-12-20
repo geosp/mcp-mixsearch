@@ -14,4 +14,38 @@ services:
     environment:
       # The server has no auth provider; put an authenticating gateway in front
       - MCP_AUTH_ENABLED=false
+      - SEARXNG_BASE_URL=http://searxng:8080
+    depends_on:
+      searxng:
+        condition: service_healthy
     restart: unless-stopped
+
+  searxng:
+    # Pinned to the version and digest verified for issue #36.
+    image: docker.io/searxng/searxng:2026.12.19-d32e8c0b9@sha256:fef6fc765bbf465797b1aa22373b0f034ed2b92943f39ded6d91ab6a7704b84d
+    container_name: searxng
+    environment:
+      - SEARXNG_BASE_URL=http://searxng:8080/
+      - SEARXNG_SECRET=${SEARXNG_SECRET:?set SEARXNG_SECRET to a long random value}
+    volumes:
+      - ../searxng/settings.yml:/etc/searxng/settings.yml:ro
+    expose:
+      - "8080"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).read()\""]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

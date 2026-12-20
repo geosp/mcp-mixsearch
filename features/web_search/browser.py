@@ -1,5 +1,5 @@
 """
-Shared headless Firefox for search scraping and content extraction
+Shared headless Firefox for content extraction
 
 One browser is launched lazily per process and reused; each page gets its
 own browser context, so concurrent calls don't share cookies or state.

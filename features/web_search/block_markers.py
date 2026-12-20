@@ -1,4 +1,4 @@
-"""Shared block/consent marker vocabulary for search engines and extraction."""
+"""Shared block/consent marker vocabulary for content extraction."""
 
 from typing import Any
 
@@ -33,17 +33,6 @@ BLOCKED_PAGE_SELECTORS = (
     ".cf-browser-verification",
     "form[action*='challenge']",
 )
-SEARCH_ENGINE_BLOCKED_SELECTORS = (
-    "#anomaly-form",
-    ".anomaly-modal",
-    ".anomaly-form",
-    ".captcha",
-    "#captcha",
-    "[class*='anomaly']",
-    "[class*='captcha']",
-    "[id*='anomaly']",
-    "[id*='captcha']",
-) + BLOCKED_PAGE_SELECTORS
 CONSENT_SELECTORS = (
     "#onetrust-consent-sdk",
     ".cookie-consent",
@@ -64,12 +53,6 @@ CONSENT_SELECTORS = (
     ".cc-window",
     ".cmplz-cookiebanner",
 )
-
-
-def page_text_looks_blocked(text: str) -> bool:
-    """Whether a search-engine page text matches a blocked/challenge marker."""
-    lower = text.lower()
-    return any(phrase in lower for phrase in BLOCKED_PAGE_PHRASES)
 
 
 def short_text_looks_blocked(text: str) -> bool:

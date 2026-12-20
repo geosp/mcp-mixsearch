@@ -89,7 +89,7 @@ def _redact_urls(text: str) -> str:
 class _ThirdPartyRedactionFilter(logging.Filter):
     """Redact URL query/path details from third-party log messages and tracebacks."""
 
-    _prefixes = ("primp", "ddgs", "httpx", "httpcore")
+    _prefixes = ("httpx", "httpcore")
 
     def filter(self, record: logging.LogRecord) -> bool:
         name = record.name or ""
@@ -117,11 +117,11 @@ _THIRD_PARTY_FILTER = _ThirdPartyRedactionFilter()
 
 
 def configure_third_party_logging() -> None:
-    """Suppress INFO URL logs from primp/ddgs and redact URLs in any remaining records."""
+    """Suppress INFO URL logs from HTTP libraries and redact URLs in remaining records."""
     logger_dict = logging.root.manager.loggerDict
-    names = {"primp", "ddgs", "httpx", "httpcore"}
+    names = {"httpx", "httpcore"}
     for name in list(logger_dict):
-        if name in names or name.startswith(("primp.", "ddgs.", "httpx.", "httpcore.")):
+        if name in names or name.startswith(("httpx.", "httpcore.")):
             names.add(name)
     for name in names:
         third_party_logger = logging.getLogger(name)

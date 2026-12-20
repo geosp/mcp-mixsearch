@@ -1,25 +1,31 @@
-"""
-Search filters shared by all search engines
+"""Search filter normalization and native SearXNG parameter mapping."""
 
-Normalizes the tool arguments once and maps them to each engine's parameters.
-"""
-
+import re
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 
 MAX_LIMIT = 10
 SOURCES = ("web", "news", "images", "videos")
+SEARXNG_CATEGORIES = {
+    "web": "general",
+    "news": "news",
+    "images": "images",
+    "videos": "videos",
+}
+_TIME_RANGE_BY_BUCKET = {"d": "day", "w": "week", "m": "month", "y": "year"}
+_LANGUAGE_RE = re.compile(r"^([a-z]{2,3})(?:[-_]([a-z]{2}))?$")
+_COUNTRY_RE = re.compile(r"^[a-z]{2}$")
 
-# DuckDuckGo regions are "<country>-<language>"; used when only a country is given
-_DEFAULT_REGION_LANGUAGE = {
+# Used when only a country is given to derive a language; region is the uppercase country code
+_DEFAULT_LANGUAGE = {
     "br": "pt",
     "cn": "zh",
     "de": "de",
     "es": "es",
     "fr": "fr",
     "it": "it",
-    "jp": "jp",
-    "kr": "kr",
+    "jp": "ja",
+    "kr": "ko",
     "mx": "es",
     "nl": "nl",
     "pl": "pl",
@@ -80,50 +86,39 @@ class SearchFilters:
         return "y"
 
     @property
-    def region(self) -> Optional[str]:
-        """DuckDuckGo-style region such as "fr-fr" or "us-en", when a country is set"""
-        if not self.country:
+    def searxng_time_range(self) -> Optional[str]:
+        """SearXNG ``time_range`` value for the normalized recency bucket."""
+        bucket = self.time_bucket
+        return _TIME_RANGE_BY_BUCKET.get(bucket) if bucket else None
+
+    @property
+    def searxng_language(self) -> Optional[str]:
+        """Normalized SearXNG ``language`` locale, e.g. ``en``, ``en-US`` or ``pt-BR``."""
+        language = self.language.strip().lower() if self.language else None
+        country = self.country.strip().lower() if self.country else None
+        lang: Optional[str] = None
+        region: Optional[str] = None
+        if language:
+            match = _LANGUAGE_RE.fullmatch(language)
+            if match:
+                lang = match.group(1)
+                if match.group(2):
+                    region = match.group(2).upper()
+        if country and _COUNTRY_RE.fullmatch(country):
+            region = country.upper()
+            if lang is None:
+                lang = _DEFAULT_LANGUAGE.get(country, "en")
+        if lang is None:
             return None
-        country = "uk" if self.country == "gb" else self.country
-        language = self.language or _DEFAULT_REGION_LANGUAGE.get(country, "en")
-        return f"{country}-{language}"
+        return f"{lang}-{region}" if region else lang
 
-    def ddgs_kwargs(self, backend: str) -> Dict[str, Any]:
-        """Keyword arguments for ddgs DDGS.text/news/images/videos"""
-        kwargs: Dict[str, Any] = {"max_results": self.limit, "backend": backend}
-        if self.time_bucket:
-            kwargs["timelimit"] = self.time_bucket
-        if self.region:
-            kwargs["region"] = self.region
-        return kwargs
-
-    def brave_api_params(self) -> Dict[str, Any]:
-        """Query parameters for the Brave Search API (without q)"""
-        params: Dict[str, Any] = {"count": self.limit}
-        if self.country:
-            params["country"] = self.country.upper()
-        if self.language:
-            params["search_lang"] = self.language
-        if self.time_bucket:
-            params["freshness"] = f"p{self.time_bucket}"
-        return params
-
-    def brave_web_params(self) -> Dict[str, Any]:
-        """Query parameters for the search.brave.com results page (without q)"""
-        params: Dict[str, Any] = {}
-        if self.country:
-            params["country"] = self.country.upper()
-        if self.language:
-            params["lang"] = self.language
-        if self.time_bucket:
-            params["tf"] = self.time_bucket
-        return params
-
-    def ddg_html_params(self) -> Dict[str, Any]:
-        """Query parameters for the DuckDuckGo HTML results page (without q)"""
-        params: Dict[str, Any] = {}
-        if self.region:
-            params["kl"] = self.region
-        if self.time_bucket:
-            params["df"] = self.time_bucket
+    def searxng_params(self) -> Dict[str, str]:
+        """SearXNG query parameters (without q or format)."""
+        params = {"categories": SEARXNG_CATEGORIES.get(self.source, "general")}
+        time_range = self.searxng_time_range
+        if time_range:
+            params["time_range"] = time_range
+        language = self.searxng_language
+        if language:
+            params["language"] = language
         return params

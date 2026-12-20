@@ -7,7 +7,7 @@ success/empty/partial/failure/extraction scenarios without network access.
 
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:  # so a spawned stdio subprocess can import the app
@@ -40,72 +40,54 @@ def _mcp_result(url: str = "https://modelcontextprotocol.io") -> SearchResult:
     )
 
 
-class _ProtocolEngine:
-    """Controlled primary/fallback engine whose behavior depends on the query string."""
+class _ProtocolSearxng:
+    """Controlled SearXNG backend whose behavior depends on the query string."""
 
-    def __init__(self, name: str, kind: str, supported_sources: frozenset[str]):
-        self.name = name
-        self.kind = kind
-        self.supported_sources = supported_sources
+    async def search(self, query: str, filters):
+        from features.web_search.searxng import SearxngResponse
 
-    async def search(self, query: str, filters) -> List[SearchResult]:
-        if self.kind == "fallback":
-            if query in ("fail", "fallback_fail"):
-                raise RuntimeError("secret fallback failure detail")
-            if query == "fallback":
-                return [_mcp_result()]
-            return []
-        if self.kind == "primary":
-            if query in ("fail", "fallback"):
-                raise RuntimeError("secret primary failure detail")
-            if query in ("empty", "partial_zero"):
-                return []
-            if query == "partial":
-                return [_mcp_result()]
-            if query == "service_crash":
-                return [None]  # type: ignore[list-item]
-            if query == "malformed":
-                return [
+        def response(results=None, unresponsive=(), raw=None):
+            results = results or []
+            return SearxngResponse(
+                results=results,
+                raw_result_count=len(results) if raw is None else raw,
+                malformed_count=0,
+                unresponsive_engines=list(unresponsive),
+            )
+
+        if query == "fail":
+            raise RuntimeError("secret primary failure detail")
+        if query == "empty":
+            return response([])
+        if query == "partial_zero":
+            return response([], [("qwant", "CAPTCHA")], raw=0)
+        if query == "partial":
+            return response([_mcp_result()], [("qwant", "CAPTCHA")], raw=1)
+        if query == "malformed":
+            return response(
+                [
                     SearchResult(
                         title="Malformed",
                         url="https://malformed.example",
                         description="D",
                         published_date=123,  # type: ignore[arg-type]
-                        engines=[self.name],
                     )
                 ]
-            if query == "blocked":
-                return [_mcp_result("https://blocked.example/admin")]
-            if query == "extract_empty":
-                return [_mcp_result("https://blank.example")]
-            if query == "extract_fail":
-                return [_mcp_result("https://boom.example")]
-            if query == "extract_blocked":
-                return [_mcp_result("https://challenge.example/blocked")]
-            if query == "extract_json":
-                return [_mcp_result("https://api.example/repo")]
-            if query == "fallback_fail":
-                return [_mcp_result()]
-            return [_mcp_result()]
-        # flaky primary
-        if query == "fail":
-            raise RuntimeError("secret flaky failure detail")
-        if query in ("partial", "partial_zero"):
-            raise RuntimeError("secret partial failure detail")
-        if query in (
-            "empty",
-            "fallback",
-            "fallback_fail",
-            "malformed",
-            "blocked",
-            "extract_empty",
-            "extract_fail",
-            "extract_blocked",
-            "extract_json",
-            "partial_zero",
-        ):
-            return []
-        return [_mcp_result()]
+            )
+        if query == "blocked":
+            return response([_mcp_result("https://blocked.example/admin")])
+        if query == "extract_empty":
+            return response([_mcp_result("https://blank.example")])
+        if query == "extract_fail":
+            return response([_mcp_result("https://boom.example")])
+        if query == "extract_blocked":
+            return response([_mcp_result("https://challenge.example/blocked")])
+        if query == "extract_json":
+            return response([_mcp_result("https://api.example/repo")])
+        return response([_mcp_result()])
+
+    async def aclose(self) -> None:
+        pass
 
 
 class _ControlledExtractor:
@@ -148,11 +130,7 @@ def _build_service() -> WebSearchService:
         guard=guard,
         http_client=http_client,
         browser=FakeBrowser(),
-        engines=[
-            _ProtocolEngine("Primary", "primary", frozenset({"web", "news"})),
-            _ProtocolEngine("Flaky", "flaky", frozenset({"web", "news", "images"})),
-        ],
-        fallback_engine=_ProtocolEngine("Fallback", "fallback", frozenset({"web"})),
+        searxng_client=_ProtocolSearxng(),
     )
     service.extractor = _ControlledExtractor(service.extractor)  # type: ignore[assignment]
     service.retry_base_delay_seconds = 0.0

@@ -14,42 +14,26 @@ from features.web_search.service import WebSearchService
 from features.web_search.tool import register_tool
 from features.web_search.url_safety import URLGuard
 
-from .conftest import FakeBrowser, make_resolver, mock_client
+from .conftest import FakeBrowser, FakeSearxng, make_resolver, make_service, mock_client
 
 
-class FakeEngine:
-    name = "Fake"
-    supported_sources = frozenset({"web"})
-
-    def __init__(self, results):
-        self.results = results
-
-    async def search(self, query, filters):
-        return list(self.results)
-
-
-def _service(handler, engines, browser=None, max_length=100000):
+def _service(handler, searxng, browser=None, max_length=100000):
     guard = URLGuard(resolver=make_resolver({"intranet.internal": ["10.0.0.5"]}))
-    client = mock_client(handler, guard)
-    config = WebSearchConfig(brave_api_key=None, max_content_length=max_length)
-    service = WebSearchService(
-        config,
-        guard=guard,
-        http_client=client,
+    config = WebSearchConfig(max_content_length=max_length)
+    return make_service(
+        guard,
+        searxng_client=searxng,
+        handler=handler,
         browser=browser or FakeBrowser(),
-        engines=engines,
-        fallback_engine=None,
+        config=config,
     )
-    service.retry_base_delay_seconds = 0.0
-    service.retry_max_delay_seconds = 0.0
-    return service
 
 
 async def test_blocked_extraction_preserves_result_and_sets_blocked(guard):
-    engine = FakeEngine(
+    engine = FakeSearxng(
         [SearchResult(title="SO", url="https://blocked.example/q", description="D")]
     )
-    service = _service(lambda request: httpx.Response(403), [engine])
+    service = _service(lambda request: httpx.Response(403), engine)
     try:
         result = await service.search_and_extract("q", SearchFilters(limit=1), include_content=True)
     finally:
@@ -65,7 +49,7 @@ async def test_blocked_extraction_preserves_result_and_sets_blocked(guard):
 
 async def test_json_github_fixture_returns_pretty_json_without_browser():
     payload = {"name": "mcp-mixsearch", "stars": 12, "owner": {"login": "geosp"}}
-    engine = FakeEngine(
+    engine = FakeSearxng(
         [SearchResult(title="repo", url="https://api.github.com/repos/geosp/x", description="D")]
     )
     browser = FakeBrowser()
@@ -75,7 +59,7 @@ async def test_json_github_fixture_returns_pretty_json_without_browser():
             headers={"content-type": "application/json; charset=utf-8"},
             text=json.dumps(payload),
         ),
-        [engine],
+        engine,
         browser=browser,
     )
     try:
@@ -91,7 +75,7 @@ async def test_json_github_fixture_returns_pretty_json_without_browser():
 
 
 async def test_text_xml_binary_routing_and_statuses(guard):
-    engine = FakeEngine(
+    engine = FakeSearxng(
         [
             SearchResult(title="text", url="https://example.com/text", description=""),
             SearchResult(title="xml", url="https://example.com/xml", description=""),
@@ -114,7 +98,7 @@ async def test_text_xml_binary_routing_and_statuses(guard):
             )
         return httpx.Response(200, headers={"content-type": "application/pdf"}, content=b"%PDF-1.4")
 
-    service = _service(handler, [engine])
+    service = _service(handler, engine)
     try:
         result = await service.search_and_extract("q", SearchFilters(limit=3), include_content=True)
     finally:
@@ -128,13 +112,13 @@ async def test_text_xml_binary_routing_and_statuses(guard):
 
 
 async def test_truncation_marker_and_word_count():
-    engine = FakeEngine(
+    engine = FakeSearxng(
         [SearchResult(title="long", url="https://example.com/long", description="")]
     )
     html = "<html><body><article><p>" + ("word " * 100) + "</p></article></body></html>"
     service = _service(
         lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text=html),
-        [engine],
+        engine,
         max_length=40,
     )
     try:
@@ -149,7 +133,7 @@ async def test_truncation_marker_and_word_count():
 
 
 async def test_extraction_stage_logs_correlate_and_redact(caplog):
-    engine = FakeEngine(
+    engine = FakeSearxng(
         [
             SearchResult(
                 title="one", url="https://example.com/one?token=SECRET-URL-1", description=""
@@ -167,7 +151,7 @@ async def test_extraction_stage_logs_correlate_and_redact(caplog):
             text='{"ok": true}',
         )
 
-    service = _service(handler, [engine])
+    service = _service(handler, engine)
     caplog.set_level(logging.INFO, logger="features.web_search")
     try:
         result = await service.search_and_extract(
@@ -189,12 +173,11 @@ async def test_single_page_blocked_maps_to_extraction_blocked(guard):
     guard = URLGuard(resolver=make_resolver({}))
     client = mock_client(lambda request: httpx.Response(403), guard)
     service = WebSearchService(
-        WebSearchConfig(brave_api_key=None),
+        WebSearchConfig(),
         guard=guard,
         http_client=client,
         browser=FakeBrowser(),
-        engines=[],
-        fallback_engine=None,
+        searxng_client=FakeSearxng(),
     )
     mcp = FastMCP("test")
     register_tool(mcp, service)
@@ -245,12 +228,11 @@ async def test_single_page_extraction_codes(handler, expected_code, expected_mes
     guard = URLGuard(resolver=make_resolver({}))
     client = mock_client(handler, guard)
     service = WebSearchService(
-        WebSearchConfig(brave_api_key=None),
+        WebSearchConfig(),
         guard=guard,
         http_client=client,
         browser=FakeBrowser(),
-        engines=[],
-        fallback_engine=None,
+        searxng_client=FakeSearxng(),
     )
     mcp = FastMCP("test")
     register_tool(mcp, service)
@@ -294,12 +276,11 @@ async def test_single_page_malformed_urls_are_url_not_allowed_not_internal_error
     guard = URLGuard(resolver=make_resolver({}))
     client = mock_client(lambda request: httpx.Response(200), guard)
     service = WebSearchService(
-        WebSearchConfig(brave_api_key=None),
+        WebSearchConfig(),
         guard=guard,
         http_client=client,
         browser=FakeBrowser(),
-        engines=[],
-        fallback_engine=None,
+        searxng_client=FakeSearxng(),
     )
     mcp = FastMCP("test")
     register_tool(mcp, service)

@@ -6,6 +6,7 @@ transform the kit installs and its output validation are exercised.
 
 from pathlib import Path
 
+import httpx
 import pytest
 from fastmcp import Client
 from starlette.testclient import TestClient
@@ -17,7 +18,7 @@ from features.web_search.models import SearchResult
 from features.web_search.service import WebSearchService
 from features.web_search.url_safety import URLGuard
 
-from .conftest import make_resolver
+from .conftest import FakeBrowser, FakeSearxng, make_resolver, mock_client
 
 
 class FakeService:
@@ -107,31 +108,27 @@ def _make_app(mode: str):
     return server.MixSearchServer(config.server, service).create_mcp_app()
 
 
-class _DatedEngine:
-    """Returns a dated result; reaching the wire proves fusion carried published_date."""
-
-    name = "Fake"
-
-    async def search(self, query, filters):
-        return [
-            SearchResult(
-                title="R",
-                url="https://r.example",
-                description="D",
-                engines=["Fake"],
-                published_date="3 days ago",
-            )
-        ]
-
-
 def _make_app_real(mode: str):
     config = AppConfig()
     config.server.tool_discovery = mode
     service = server.MixSearchService(config)
+    guard = URLGuard(resolver=make_resolver({}))
+    searxng = FakeSearxng(
+        [
+            SearchResult(
+                title="R",
+                url="https://r.example",
+                description="D",
+                engines=["bing"],
+                published_date="3 days ago",
+            )
+        ]
+    )
     service.web_search_service = WebSearchService(
-        guard=URLGuard(resolver=make_resolver({})),
-        engines=[_DatedEngine()],
-        fallback_engine=None,
+        guard=guard,
+        http_client=mock_client(lambda request: httpx.Response(404), guard),
+        browser=FakeBrowser(),
+        searxng_client=searxng,
     )  # type: ignore[assignment]
     return server.MixSearchServer(config.server, service).create_mcp_app()
 
@@ -322,12 +319,31 @@ def test_installed_service_kit_version_and_dynamic_middleware_order():
     from mcp_service_kit.validation import OutputValidationMiddleware
 
     assert importlib.metadata.version("mcp-service-kit") == "0.4.1"
-    assert importlib.metadata.version("mcp-mixsearch") == "4.0.0"
+    assert importlib.metadata.version("mcp-mixsearch") == "5.0.0"
     assert (
-        "Version **4.0.0**"
+        "Version **5.0.0**"
         in (Path(__file__).resolve().parents[1] / "docs" / "tool-contract.md").read_text()
     )
     for mode in ("eager", "dynamic"):
         middleware = _make_app(mode).middleware
         assert isinstance(middleware[0], ErrorNormalizationMiddleware)
         assert isinstance(middleware[-1], OutputValidationMiddleware)
+
+
+def test_tool_instruction_payload_does_not_grow():
+    root = Path(__file__).resolve().parents[1] / "features" / "web_search"
+    baselines = {
+        "instructions.md": 5194,
+        "instructions_summaries.md": 4399,
+        "instructions_single_page.md": 2990,
+    }
+    sizes = {name: (root / name).stat().st_size for name in baselines}
+    for name, baseline in baselines.items():
+        assert sizes[name] <= baseline, (name, sizes[name], baseline)
+    assert sum(sizes.values()) <= sum(baselines.values())
+    text = (root / "instructions.md").read_text().lower()
+    assert "searxng" in text
+    assert "brave" not in text and "ddgs" not in text
+    summaries = (root / "instructions_summaries.md").read_text().lower()
+    assert "searxng" in summaries
+    assert "brave" not in summaries and "ddgs" not in summaries
